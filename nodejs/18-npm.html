@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>npm, semver & Packages</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  .vers { display: flex; flex-wrap: wrap; gap: 6px; margin: 0.6rem 0; }
+  .ver { font-family: var(--mono); font-size: 0.85rem; padding: 0.25em 0.6em; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); text-decoration: line-through; }
+  .ver.in { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); text-decoration: none; font-weight: 600; }
+  .ver.max { outline: 2px solid var(--accent); }
+  .desugar { font-family: var(--mono); font-size: 0.9rem; }
+</style>
+</head>
+<body data-root=".." data-topic="npm">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>Semantic versioning</h2>
+<div class="figure">
+<svg viewBox="0 0 700 150" role="img" aria-label="MAJOR.MINOR.PATCH">
+  <text x="350" y="60" text-anchor="middle" font-size="52" font-weight="700" class="t-mono"><tspan style="fill:var(--red)">2</tspan>.<tspan style="fill:var(--amber)">4</tspan>.<tspan style="fill:var(--accent)">1</tspan></text>
+  <text x="120" y="105" text-anchor="middle" font-weight="700" style="fill:var(--red)">MAJOR</text><text x="120" y="125" text-anchor="middle" font-size="12">breaking change</text>
+  <text x="350" y="105" text-anchor="middle" font-weight="700" style="fill:var(--amber)">MINOR</text><text x="350" y="125" text-anchor="middle" font-size="12">new feature, compatible</text>
+  <text x="580" y="105" text-anchor="middle" font-weight="700" style="fill:var(--accent)">PATCH</text><text x="580" y="125" text-anchor="middle" font-size="12">bug fix, compatible</text>
+  <path class="line" d="M322,68 L150,92"/><path class="line" d="M350,68 L350,90"/><path class="line" d="M378,68 L550,92"/>
+</svg>
+</div>
+
+<h2>Interactive: semver range calculator</h2>
+<div class="widget">
+  <div class="w-title">Which versions does a range allow?</div>
+  <div class="btn-row">
+    <input type="text" id="rng" value="^1.2.3" style="font-family:var(--mono);width:14em">
+    <span class="small">Presets:</span>
+    <button class="btn" data-r="^1.2.3">^1.2.3</button><button class="btn" data-r="~1.2.3">~1.2.3</button>
+    <button class="btn" data-r="^0.2.3">^0.2.3</button><button class="btn" data-r="1.x">1.x</button>
+    <button class="btn" data-r=">=1.2.3 <2.0.0">&gt;=1.2.3 &lt;2.0.0</button><button class="btn" data-r="^1.0.0 || ^2.0.0">^1 || ^2</button>
+    <button class="btn" data-r="1.2 - 2.0">1.2 - 2.0</button><button class="btn" data-r="*">*</button>
+  </div>
+  <div class="small">Means: <span class="desugar" id="desugar"></span></div>
+  <div class="vers" id="vers"></div>
+  <label class="small">Published versions (edit me):</label>
+  <input type="text" id="list" style="width:100%;font-family:var(--mono)" value="0.2.2, 0.2.3, 0.2.9, 0.3.0, 1.0.0, 1.2.2, 1.2.3, 1.2.9, 1.3.0, 1.9.9, 2.0.0-beta.1, 2.0.0, 2.1.0, 3.0.0">
+  <p class="small muted">The outlined version is what <code>npm install</code> picks: the highest match. Prereleases (<code>-beta.1</code>) match only if the range names a prerelease of the same version.</p>
+</div>
+
+<div class="full">
+<h2>Dependency types</h2>
+<div class="figure">
+<svg viewBox="0 0 700 220" role="img" aria-label="dependencies, devDependencies, peerDependencies">
+  <rect class="box-accent" x="10" y="10" width="220" height="200" rx="10"/>
+  <text x="120" y="34" text-anchor="middle" font-weight="700">my-ui-lib</text>
+  <rect class="box-blue" x="25" y="50" width="190" height="44" rx="6"/><text x="120" y="70" text-anchor="middle" font-size="12" font-weight="600">dependencies</text><text x="120" y="86" text-anchor="middle" font-size="11">clsx → installed for users</text>
+  <rect class="box" x="25" y="102" width="190" height="44" rx="6"/><text x="120" y="122" text-anchor="middle" font-size="12" font-weight="600">devDependencies</text><text x="120" y="138" text-anchor="middle" font-size="11">typescript, vitest → NOT for users</text>
+  <rect class="box-amber" x="25" y="154" width="190" height="44" rx="6"/><text x="120" y="174" text-anchor="middle" font-size="12" font-weight="600">peerDependencies</text><text x="120" y="190" text-anchor="middle" font-size="11">react ^19 → app must provide</text>
+  <rect class="box-purple" x="440" y="10" width="250" height="200" rx="10"/>
+  <text x="565" y="34" text-anchor="middle" font-weight="700">user's app</text>
+  <rect class="box-amber" x="460" y="60" width="210" height="44" rx="6"/><text x="565" y="87" text-anchor="middle" font-size="12">react 19.1 (ONE copy)</text>
+  <rect class="box-blue" x="460" y="120" width="210" height="44" rx="6"/><text x="565" y="147" text-anchor="middle" font-size="12">my-ui-lib + clsx</text>
+  <path class="line-dash" d="M215,176 C330,176 330,82 458,82"/><text x="330" y="120" text-anchor="middle" font-size="11" class="t-muted">uses the app's react</text>
+  <path class="line" d="M215,72 C330,72 330,142 458,142"/>
+</svg>
+<div class="cap">peerDependencies prevent two copies of a singleton library (React, a plugin host) in one app.</div>
+</div>
+
+<h2>package.json fields that matter</h2>
+<pre><code>{
+  "name": "@acme/orders-sdk",
+  "version": "2.4.1",
+  "type": "module",                          // .js = ESM
+  "exports": {                               // public entry points only
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": ["dist"],                         // what gets published
+  "bin": { "orders": "./dist/cli.js" },      // CLI command
+  "engines": { "node": ">=20" },
+  "scripts": { "build": "tsc", "test": "node --test", "prepublishOnly": "npm run build" },
+  "dependencies": { "undici": "^7.0.0" },
+  "peerDependencies": { "zod": "^3 || ^4" },
+  "devDependencies": { "typescript": "^5.8.0" },
+  "overrides": { "minimist": "1.2.8" },      // force a transitive version
+  "workspaces": ["packages/*"]               // monorepo
+}</code></pre>
+
+<h2>Lockfile workflow</h2>
+<table>
+  <tr><th>Situation</th><th>Command</th></tr>
+  <tr><td>CI / Docker build</td><td><code>npm ci</code> (exact lockfile, clean install)</td></tr>
+  <tr><td>Production image</td><td><code>npm ci --omit=dev</code></td></tr>
+  <tr><td>Add a package</td><td><code>npm install pkg</code> (updates package.json + lockfile)</td></tr>
+  <tr><td>See outdated</td><td><code>npm outdated</code></td></tr>
+  <tr><td>Why is X installed?</td><td><code>npm explain X</code> (or <code>npm ls X</code>)</td></tr>
+  <tr><td>Check before publish</td><td><code>npm pack --dry-run</code></td></tr>
+</table>
+
+<div class="callout senior"><b>Senior insight</b><p>A caret range plus a lockfile gives reproducible builds <b>and</b> easy updates. Without a lockfile, two builds of the same commit can get different code. A compromised patch release then reaches production without review. Commit the lockfile, use <code>npm ci</code>, and update deps through reviewed PRs (Renovate / Dependabot).</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  function pv(s) { // parse full version
+    const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(s.trim());
+    return m ? { v: [+m[1], +m[2], +m[3]], pre: m[4] ? m[4].split(".") : null, raw: s.trim() } : null;
+  }
+  function cmpPre(a, b) {
+    if (!a && !b) return 0; if (!a) return 1; if (!b) return -1;
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      if (a[i] === undefined) return -1; if (b[i] === undefined) return 1;
+      const na = /^\d+$/.test(a[i]), nb = /^\d+$/.test(b[i]);
+      if (na && nb) { if (+a[i] !== +b[i]) return +a[i] - +b[i]; }
+      else if (na !== nb) return na ? -1 : 1;
+      else if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+    }
+    return 0;
+  }
+  function cmp(a, b) { for (let i = 0; i < 3; i++) if (a.v[i] !== b.v[i]) return a.v[i] - b.v[i]; return cmpPre(a.pre, b.pre); }
+  function partial(s) { // "1", "1.2", "1.x", "1.2.3-beta"
+    s = s.trim().replace(/^v/, "");
+    const [main, pre] = s.split(/-(.+)/);
+    const p = main.split(".").map(x => (x === "x" || x === "X" || x === "*" || x === "") ? null : +x);
+    while (p.length < 3) p.push(null);
+    return { p, pre: pre ? pre.split(".") : null };
+  }
+  const V = (a, b, c, pre = null) => ({ v: [a, b, c], pre });
+  const fmt = c => `${c.op}${c.ver.v.join(".")}${c.ver.pre ? "-" + c.ver.pre.join(".") : ""}`;
+  function comps(tok) {
+    tok = tok.trim(); if (!tok || tok === "*" || /^[xX]$/.test(tok)) return [{ op: ">=", ver: V(0, 0, 0) }];
+    let m;
+    if ((m = /^\^(.+)$/.exec(tok))) {
+      const { p: [a, b, c], pre } = partial(m[1]);
+      const lo = V(a || 0, b || 0, c || 0, pre);
+      let hi;
+      if (a > 0 || b === null) hi = V((a || 0) + 1, 0, 0);
+      else if (b > 0 || c === null) hi = V(0, b + 1, 0);
+      else hi = V(0, 0, c + 1);
+      return [{ op: ">=", ver: lo }, { op: "<", ver: hi, pre0: true }];
+    }
+    if ((m = /^~(.+)$/.exec(tok))) {
+      const { p: [a, b, c], pre } = partial(m[1]);
+      const lo = V(a || 0, b || 0, c || 0, pre);
+      const hi = b === null ? V(a + 1, 0, 0) : V(a, b + 1, 0);
+      return [{ op: ">=", ver: lo }, { op: "<", ver: hi, pre0: true }];
+    }
+    if ((m = /^(>=|<=|>|<|=)?\s*(.+)$/.exec(tok))) {
+      const op = m[1] || "";
+      const { p: [a, b, c], pre } = partial(m[2]);
+      const full = a !== null && b !== null && c !== null;
+      if (full) return [{ op: op === "" || op === "=" ? "=" : op, ver: V(a, b, c, pre) }];
+      // partial versions
+      const lo = V(a || 0, b || 0, 0);
+      const hi = b === null ? V(a + 1, 0, 0) : V(a, b + 1, 0);
+      if (a === null) return [{ op: ">=", ver: V(0, 0, 0) }];
+      if (op === "" || op === "=") return [{ op: ">=", ver: lo }, { op: "<", ver: hi, pre0: true }];
+      if (op === ">=") return [{ op: ">=", ver: lo }];
+      if (op === "<") return [{ op: "<", ver: lo, pre0: true }];
+      if (op === ">") return [{ op: ">=", ver: hi }];
+      if (op === "<=") return [{ op: "<", ver: hi, pre0: true }];
+    }
+    return null;
+  }
+  function parseRange(r) {
+    return r.split("||").map(set => {
+      set = set.trim();
+      const hy = /^(\S+)\s+-\s+(\S+)$/.exec(set);
+      if (hy) {
+        const lo = comps(">=" + hy[1]), b = partial(hy[2]);
+        const hi = b.p[2] !== null && b.p[1] !== null ? [{ op: "<=", ver: V(b.p[0], b.p[1], b.p[2]) }] : comps("<=" + hy[2]);
+        return lo && hi ? lo.concat(hi) : null;
+      }
+      const toks = set.replace(/(>=|<=|>|<|=)\s+/g, "$1").split(/\s+/);
+      const out = [];
+      for (const t of toks) { const c = comps(t); if (!c) return null; out.push(...c); }
+      return out;
+    });
+  }
+  function test(ver, c) {
+    const d = cmp(ver, c.ver);
+    return { "=": d === 0, ">": d > 0, ">=": d >= 0, "<": d < 0, "<=": d <= 0 }[c.op];
+  }
+  function satisfies(ver, sets) {
+    return sets.some(set => {
+      if (!set.every(c => test(ver, c))) return false;
+      if (!ver.pre) return true;
+      // prerelease only if a comparator has a prerelease on the same tuple
+      return set.some(c => c.ver.pre && c.ver.v.join(".") === ver.v.join("."));
+    });
+  }
+  function upd() {
+    const sets = parseRange($("rng").value);
+    const vers = $("list").value.split(",").map(pv).filter(Boolean);
+    if (sets.some(s => !s)) { $("desugar").innerHTML = '<span class="bad">cannot parse this range</span>'; $("vers").innerHTML = ""; return; }
+    $("desugar").textContent = sets.map(s => s.map(fmt).join(" ")).join("  ||  ");
+    const ok = vers.filter(v => satisfies(v, sets));
+    const best = ok.slice().sort(cmp).pop();
+    $("vers").innerHTML = vers.map(v => `<span class="ver ${ok.includes(v) ? "in" : ""} ${v === best ? "max" : ""}">${IP.esc(v.raw)}</span>`).join("");
+  }
+  $("rng").oninput = upd; $("list").oninput = upd;
+  document.querySelectorAll("[data-r]").forEach(b => (b.onclick = () => { $("rng").value = b.dataset.r; upd(); }));
+  upd();
+})();
+</script>
+</body>
+</html>

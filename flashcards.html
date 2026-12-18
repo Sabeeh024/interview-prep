@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flashcards · Interview Prep</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/registry.js"></script>
+<script src="nodejs/data-core.js"></script>
+<script src="nodejs/data-intermediate.js"></script>
+<script src="nodejs/data-advanced.js"></script>
+<script src="assets/app.js"></script>
+</head>
+<body data-root=".">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h1>🃏 Flashcards</h1>
+<p class="muted">Read the question. Answer it aloud. Then flip the card (click it or press <kbd>Space</kbd>). Rate yourself. Cards you rate "Again" come back sooner.</p>
+
+<div class="btn-row">
+  <select id="f-topic"></select>
+  <select id="f-mode">
+    <option value="all">All cards</option>
+    <option value="revise">Only topics marked "Revise again"</option>
+    <option value="weak">Only cards I rated "Again"</option>
+  </select>
+  <button class="btn" id="f-shuffle">Shuffle</button>
+  <span class="small muted" id="f-count"></span>
+</div>
+
+<div class="flash-wrap">
+  <div class="flash" id="card">
+    <div class="face front"><div class="tag" id="c-tag"></div><div class="q" id="c-q"></div><p class="small muted" style="margin-top:2rem">Click to flip</p></div>
+    <div class="face back"><div class="tag" id="c-tag2"></div><div id="c-a"></div></div>
+  </div>
+</div>
+
+<div class="btn-row" style="justify-content:center">
+  <button class="btn" id="f-prev">◀ Prev <kbd>←</kbd></button>
+  <button class="btn" id="f-again" style="border-color:var(--red);color:var(--red)">Again <kbd>1</kbd></button>
+  <button class="btn" id="f-good" style="border-color:var(--accent);color:var(--accent)">Got it <kbd>2</kbd></button>
+  <button class="btn" id="f-next">Next ▶ <kbd>→</kbd></button>
+</div>
+<p class="small muted" style="text-align:center" id="f-stat"></p>
+
+</div></main></div>
+<script>
+document.addEventListener("ip:ready", () => {
+  const $ = id => document.getElementById(id);
+  const all = [];
+  IP.allTopics().forEach(t => (IP.data[t.id]?.qa || []).forEach((qa, i) => all.push({ key: t.id + ":" + i, topic: t, q: qa.q, a: qa.a })));
+  const rate = IP.LS.get("flash", {});
+  $("f-topic").innerHTML = `<option value="">All topics (${all.length})</option>` + IP.allTopics().map(t => `<option value="${t.id}">${String(t.n).padStart(2, "0")}. ${IP.esc(t.title)}</option>`).join("");
+  let deck = [], i = 0;
+  function build(shuffle) {
+    const tp = $("f-topic").value, mode = $("f-mode").value, prog = IP.getProgress();
+    deck = all.filter(c => (!tp || c.topic.id === tp) && (mode !== "revise" || prog[c.topic.id] === "revise") && (mode !== "weak" || rate[c.key] === "again"));
+    if (shuffle) for (let k = deck.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [deck[k], deck[j]] = [deck[j], deck[k]]; }
+    i = 0; show();
+  }
+  function show() {
+    const card = $("card");
+    card.classList.remove("flipped");
+    $("f-count").textContent = deck.length ? `card ${i + 1} / ${deck.length}` : "";
+    if (!deck.length) { $("c-tag").textContent = ""; $("c-q").innerHTML = "No cards match this filter."; $("c-a").innerHTML = ""; return; }
+    const c = deck[i];
+    const tag = `${c.topic.subject.title} · ${c.topic.title}${rate[c.key] ? " · last: " + (rate[c.key] === "again" ? "Again" : "Got it") : ""}`;
+    $("c-tag").textContent = tag; $("c-tag2").textContent = tag;
+    $("c-q").innerHTML = c.q;
+    setTimeout(() => { $("c-a").innerHTML = `<p><b>${c.q}</b></p>` + c.a; IP.highlightAll($("c-a")); }, 200);
+    const known = Object.values(rate).filter(x => x === "good").length;
+    $("f-stat").textContent = `${known} of ${all.length} cards rated "Got it"`;
+  }
+  const move = d => { if (!deck.length) return; i = (i + d + deck.length) % deck.length; show(); };
+  function grade(g) {
+    if (!deck.length) return;
+    const c = deck[i];
+    rate[c.key] = g; IP.LS.set("flash", rate);
+    if (g === "again" && deck.length > 3) { const pos = Math.min(deck.length, i + 3); deck.splice(pos, 0, c); }
+    move(1);
+  }
+  $("card").onclick = () => $("card").classList.toggle("flipped");
+  $("f-prev").onclick = () => move(-1);
+  $("f-next").onclick = () => move(1);
+  $("f-again").onclick = () => grade("again");
+  $("f-good").onclick = () => grade("good");
+  $("f-shuffle").onclick = () => build(true);
+  $("f-topic").onchange = () => build(false);
+  $("f-mode").onchange = () => build(false);
+  document.addEventListener("keydown", e => {
+    if (e.target.matches("input, textarea, select")) return;
+    if (e.key === " ") { e.preventDefault(); $("card").classList.toggle("flipped"); }
+    if (e.key === "ArrowRight") move(1);
+    if (e.key === "ArrowLeft") move(-1);
+    if (e.key === "1") grade("again");
+    if (e.key === "2") grade("good");
+  });
+  build(true);
+});
+</script>
+</body>
+</html>

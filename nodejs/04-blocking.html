@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blocking vs Non-blocking</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  .gantt { font-size: 0.8rem; }
+  .gantt .row { display: grid; grid-template-columns: 7em 1fr; align-items: center; margin: 6px 0; }
+  .gantt .track { position: relative; height: 22px; background: var(--bg); border-radius: 4px; border: 1px solid var(--border); }
+  .gantt .seg { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; transition: left .5s, width .5s; }
+  .seg.cpu { background: var(--accent); }
+  .seg.io { background: var(--blue); opacity: .55; }
+  .seg.iob { background: var(--red); opacity: .75; }
+  .seg.wait { background: repeating-linear-gradient(45deg, var(--amber-soft), var(--amber-soft) 4px, transparent 4px, transparent 8px); border: 1px solid var(--amber); }
+  .legend span { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; font-size: 0.8rem; }
+  .legend i { width: 14px; height: 10px; border-radius: 2px; display: inline-block; }
+  .live { display: flex; gap: 1.5rem; align-items: center; flex-wrap: wrap; }
+  #ball-track { position: relative; width: 260px; height: 30px; background: var(--bg); border: 1px solid var(--border); border-radius: 16px; }
+  #ball { position: absolute; top: 4px; left: 4px; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); }
+  .big { font-family: var(--mono); font-size: 1.5rem; font-weight: 700; }
+</style>
+</head>
+<body data-root=".." data-topic="blocking">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>Live demo: block this page's thread</h2>
+<p class="full">Your browser tab also has one JS thread and an event loop. This demo uses it. The ball and the counter move only when the event loop is free.</p>
+<div class="widget">
+  <div class="w-title">Freeze the event loop (real, in your browser)</div>
+  <div class="live">
+    <div id="ball-track"><div id="ball"></div></div>
+    <div>Ticks: <span class="big" id="ticks">0</span></div>
+    <div>Max lag: <span class="big" id="lag">0</span> ms</div>
+  </div>
+  <div class="btn-row">
+    <button class="btn" id="blk" style="border-color:var(--red);color:var(--red)">Run a blocking loop (1.5 s)</button>
+    <button class="btn" id="chk" style="border-color:var(--accent);color:var(--accent)">Run the same work in chunks</button>
+    <button class="btn" id="rst">Reset lag</button>
+  </div>
+  <p class="small muted" id="live-msg">The ball is driven by JavaScript timers. When the thread is busy, the ball stops.</p>
+</div>
+
+<h2>Timeline: 3 requests, each needs a 100 ms DB read</h2>
+<div class="widget">
+  <div class="w-title">Compare the timelines</div>
+  <div class="btn-row">
+    <button class="btn primary" id="m-nb">Non-blocking (async I/O)</button>
+    <button class="btn" id="m-b">Blocking (sync I/O)</button>
+  </div>
+  <div class="gantt" id="gantt"></div>
+  <div class="legend"><span><i style="background:var(--accent)"></i>JS on main thread</span><span><i style="background:var(--blue);opacity:.55"></i>I/O, thread free</span><span><i style="background:var(--red);opacity:.75"></i>I/O, thread blocked</span><span><i style="border:1px solid var(--amber);background:var(--amber-soft)"></i>request waits</span></div>
+  <p id="g-sum" class="small"></p>
+</div>
+
+<div class="full">
+<h2>What blocks the loop</h2>
+<div class="grid-2">
+<div class="card"><b class="bad">Blocks</b>
+<ul class="small">
+  <li><code>fs.readFileSync</code>, <code>execSync</code></li>
+  <li><code>crypto.pbkdf2Sync</code>, <code>zlib.gzipSync</code></li>
+  <li><code>JSON.parse</code> of a large string</li>
+  <li>Large loops, sorting big arrays</li>
+  <li>Catastrophic regex (ReDoS)</li>
+</ul></div>
+<div class="card"><b class="ok">Does not block</b>
+<ul class="small">
+  <li><code>fs.promises.readFile</code> (thread pool)</li>
+  <li><code>crypto.pbkdf2</code> (thread pool)</li>
+  <li>Network: <code>http</code>, <code>fetch</code>, DB drivers (OS async)</li>
+  <li>Timers</li>
+  <li>Waiting on <code>await</code> (the function pauses, the thread does not)</li>
+</ul></div>
+</div>
+
+<h2>Fix 1: partition the work</h2>
+<pre><code>function sumChunked(arr, done, i = 0, acc = 0) {
+  const end = Math.min(i + 10_000, arr.length);
+  for (; i < end; i++) acc += arr[i];       // one small chunk
+  if (i < arr.length) setImmediate(() => sumChunked(arr, done, i, acc)); // yield
+  else done(acc);
+}</code></pre>
+<p>Each chunk is short. Between chunks, the loop runs I/O callbacks for other requests.</p>
+
+<h2>Fix 2: move CPU work to a worker thread</h2>
+<pre><code>// main.js
+const { Worker } = require('node:worker_threads');
+function hash(data) {
+  return new Promise((resolve, reject) => {
+    const w = new Worker('./hash-worker.js', { workerData: data });
+    w.once('message', resolve);
+    w.once('error', reject);
+  });
+}
+// hash-worker.js
+const { parentPort, workerData } = require('node:worker_threads');
+parentPort.postMessage(expensiveHash(workerData));</code></pre>
+<p>In production, use a pool (for example <code>piscina</code>). Creating a worker per call is slow.</p>
+
+<h2>Detect it: event loop delay</h2>
+<pre><code>const { monitorEventLoopDelay } = require('node:perf_hooks');
+const h = monitorEventLoopDelay({ resolution: 20 });
+h.enable();
+setInterval(() => {
+  console.log('p99 loop delay ms:', h.percentile(99) / 1e6);
+  h.reset();
+}, 10_000).unref();</code></pre>
+
+<div class="callout senior"><b>Senior insight</b><p>One blocking call does not only slow its own request. It adds its full duration to the latency of <b>all</b> requests in progress. This is why p99 latency jumps for every endpoint at the same time. In an interview, say "head-of-line blocking on the event loop".</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  /* --- live demo --- */
+  const ball = document.getElementById("ball"), ticksEl = document.getElementById("ticks"), lagEl = document.getElementById("lag");
+  let x = 4, dir = 1, ticks = 0, last = performance.now(), maxLag = 0;
+  setInterval(() => {
+    const now = performance.now();
+    const lag = Math.max(0, now - last - 16);
+    if (lag > maxLag) { maxLag = lag; lagEl.textContent = Math.round(maxLag); }
+    last = now;
+    x += dir * 4; if (x > 234 || x < 4) dir *= -1;
+    ball.style.left = x + "px";
+    ticksEl.textContent = ++ticks;
+  }, 16);
+  const msg = document.getElementById("live-msg");
+  function work(ms) { const end = performance.now() + ms; while (performance.now() < end) {} }
+  document.getElementById("blk").onclick = () => {
+    msg.innerHTML = "Blocking for 1.5 s… the ball and the counter stop.";
+    setTimeout(() => { work(1500); msg.innerHTML = "<b class='bad'>Blocked.</b> Look at the max lag. In a Node server, every request waits this long."; }, 30);
+  };
+  document.getElementById("chk").onclick = () => {
+    msg.innerHTML = "Same 1.5 s of work, in 10 ms chunks. The ball keeps moving.";
+    let left = 1500;
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => {
+      work(10); left -= 10;
+      if (left > 0) setTimeout(() => ch.port2.postMessage(0), 0);
+      else msg.innerHTML = "<b class='ok'>Done in chunks.</b> The max lag stayed small. Total time was a little longer.";
+    };
+    ch.port2.postMessage(0);
+  };
+  document.getElementById("rst").onclick = () => { maxLag = 0; lagEl.textContent = 0; };
+
+  /* --- gantt --- */
+  const T = 340;
+  const NB = {
+    "Request A": [["cpu", 0, 5], ["io", 5, 105], ["cpu", 105, 110]],
+    "Request B": [["cpu", 10, 15], ["io", 15, 115], ["cpu", 115, 120]],
+    "Request C": [["cpu", 20, 25], ["io", 25, 125], ["cpu", 125, 130]],
+    "JS thread": [["cpu", 0, 5], ["cpu", 10, 15], ["cpu", 20, 25], ["cpu", 105, 110], ["cpu", 115, 120], ["cpu", 125, 130]]
+  };
+  const B = {
+    "Request A": [["cpu", 0, 5], ["iob", 5, 105], ["cpu", 105, 110]],
+    "Request B": [["wait", 10, 110], ["cpu", 110, 115], ["iob", 115, 215], ["cpu", 215, 220]],
+    "Request C": [["wait", 20, 220], ["cpu", 220, 225], ["iob", 225, 325], ["cpu", 325, 330]],
+    "JS thread": [["cpu", 0, 5], ["iob", 5, 105], ["cpu", 105, 115], ["iob", 115, 215], ["cpu", 215, 225], ["iob", 225, 325], ["cpu", 325, 330]]
+  };
+  const g = document.getElementById("gantt"), sum = document.getElementById("g-sum");
+  g.innerHTML = Object.keys(NB).map(k => `<div class="row"><b>${k}</b><div class="track" data-k="${k}"></div></div>`).join("") +
+    `<div class="row"><span></span><div class="small muted" style="display:flex;justify-content:space-between"><span>0 ms</span><span>100</span><span>200</span><span>300 ms</span></div></div>`;
+  function show(data, mode) {
+    g.querySelectorAll(".track").forEach(tr => {
+      const segs = data[tr.dataset.k];
+      tr.innerHTML = segs.map(([c, a, b]) => `<div class="seg ${c}" style="left:${(a / T) * 100}%;width:0"></div>`).join("");
+      requestAnimationFrame(() => requestAnimationFrame(() => tr.querySelectorAll(".seg").forEach((s, i) => (s.style.width = ((segs[i][2] - segs[i][1]) / T) * 100 + "%"))));
+    });
+    sum.innerHTML = mode === "nb"
+      ? "<b class='ok'>All 3 requests finish by 130 ms.</b> The I/O of A, B and C overlaps. The JS thread is busy only 30 ms in total."
+      : "<b class='bad'>The last request finishes at 330 ms.</b> The thread waits during each read. Requests B and C wait in line. Latency grows with every new request.";
+    document.getElementById("m-nb").classList.toggle("primary", mode === "nb");
+    document.getElementById("m-b").classList.toggle("primary", mode === "b");
+  }
+  document.getElementById("m-nb").onclick = () => show(NB, "nb");
+  document.getElementById("m-b").onclick = () => show(B, "b");
+  show(NB, "nb");
+})();
+</script>
+</body>
+</html>

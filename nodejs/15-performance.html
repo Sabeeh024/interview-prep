@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Performance & Profiling</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  #lagsvg { width: 100%; height: 120px; display: block; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
+  .meter { display: flex; gap: 1.5rem; flex-wrap: wrap; margin: 0.5rem 0; }
+  .meter div { font-size: 0.85rem; }
+  .meter b { font-family: var(--mono); font-size: 1.3rem; display: block; }
+  #flame g.f { cursor: pointer; }
+  #flame g.f rect { stroke: var(--surface); stroke-width: 1; }
+  #flame g.f:hover rect { filter: brightness(1.1); stroke: var(--text); }
+  #flame text { font-size: 11px; pointer-events: none; }
+</style>
+</head>
+<body data-root=".." data-topic="performance">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>The performance workflow</h2>
+<div class="figure">
+<svg viewBox="0 0 700 110" role="img" aria-label="Measure, profile, fix, verify loop">
+  <defs><marker id="a15" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
+  <g font-size="13">
+  <rect class="box-blue" x="10" y="20" width="150" height="50" rx="8"/><text x="85" y="42" text-anchor="middle" font-weight="600">1. Load test</text><text x="85" y="60" text-anchor="middle" font-size="11" class="t-muted">autocannon · k6</text>
+  <rect class="box-amber" x="190" y="20" width="150" height="50" rx="8"/><text x="265" y="42" text-anchor="middle" font-weight="600">2. Classify</text><text x="265" y="60" text-anchor="middle" font-size="11" class="t-muted">CPU or I/O bound?</text>
+  <rect class="box-purple" x="370" y="20" width="150" height="50" rx="8"/><text x="445" y="42" text-anchor="middle" font-weight="600">3. Profile</text><text x="445" y="60" text-anchor="middle" font-size="11" class="t-muted">flame graph · traces</text>
+  <rect class="box-accent" x="550" y="20" width="140" height="50" rx="8"/><text x="620" y="42" text-anchor="middle" font-weight="600">4. Fix biggest</text><text x="620" y="60" text-anchor="middle" font-size="11" class="t-muted">then measure again</text>
+  </g>
+  <path class="line" d="M160,45 L188,45" marker-end="url(#a15)"/><path class="line" d="M340,45 L368,45" marker-end="url(#a15)"/><path class="line" d="M520,45 L548,45" marker-end="url(#a15)"/>
+  <path class="line-dash" d="M620,70 C620,105 85,105 85,72" marker-end="url(#a15)"/>
+</svg>
+</div>
+
+<h2>Interactive: event loop delay meter (live)</h2>
+<div class="widget">
+  <div class="w-title">This page measures its own event loop delay</div>
+  <p class="small muted">A timer should fire every 50 ms. The delay = how late it fires. This is the same idea as <code>monitorEventLoopDelay()</code> in Node.</p>
+  <div class="meter">
+    <div>current<b id="m-cur">0</b>ms</div>
+    <div>max (last 6 s)<b id="m-max">0</b>ms</div>
+    <div>p99 (last 6 s)<b id="m-p99">0</b>ms</div>
+  </div>
+  <svg id="lagsvg" viewBox="0 0 600 120" preserveAspectRatio="none">
+    <line x1="0" x2="600" y1="96" y2="96" style="stroke:var(--amber);stroke-dasharray:4 3"/>
+    <polyline id="lagline" fill="none" style="stroke:var(--accent);stroke-width:2"/>
+  </svg>
+  <div class="small muted">Dashed line = 100 ms (a typical alert level). Scale 0–500 ms.</div>
+  <div class="btn-row">
+    <button class="btn" data-w="loop">Busy loop 300 ms</button>
+    <button class="btn" data-w="sort">Sort 1M numbers</button>
+    <button class="btn" data-w="json">JSON.stringify + parse a big object</button>
+  </div>
+</div>
+
+<h2>How to read a flame graph</h2>
+<div class="figure">
+<svg id="flame" viewBox="0 0 700 175" role="img" aria-label="Example flame graph"></svg>
+<div class="cap" id="flame-info">Hover or click a frame. Width = share of CPU samples. Y = call stack depth (callers below, callees above). X order is not time (tools often sort frames alphabetically).</div>
+</div>
+<div class="callout note"><b>How to read it</b><ul>
+  <li>Look for <b>wide frames at the top</b> ("plateaus"). They use CPU themselves.</li>
+  <li>Here <code>RegExp.test</code> inside <code>buildRows</code> takes 31% of all CPU. Fix it first.</li>
+  <li>A wide frame with many children is not the problem itself. Its children are.</li>
+</ul></div>
+
+<div class="full">
+<h2>Commands you should know</h2>
+<pre><code># CPU profile → open the .cpuprofile in Chrome DevTools (Performance tab)
+node --cpu-prof --cpu-prof-dir=./prof server.js
+
+# Inspector: connect chrome://inspect, record CPU or heap
+node --inspect server.js
+
+# Flame graphs
+npx 0x server.js
+npx clinic flame -- node server.js
+npx clinic doctor -- node server.js      # diagnose: I/O, event loop, GC, CPU
+
+# Load test
+npx autocannon -c 100 -d 30 http://localhost:3000/api</code></pre>
+
+<h2>Measure inside the app</h2>
+<pre><code>const { performance, monitorEventLoopDelay } = require('node:perf_hooks');
+
+// Event loop utilization: 0 = idle, 1 = saturated
+let last = performance.eventLoopUtilization();
+setInterval(() => {
+  const now = performance.eventLoopUtilization();
+  const elu = performance.eventLoopUtilization(now, last).utilization;
+  last = now;
+  metrics.gauge('event_loop_utilization', elu);
+}, 5000).unref();
+
+// Loop delay histogram
+const h = monitorEventLoopDelay({ resolution: 10 });
+h.enable();
+// h.percentile(99) / 1e6  → ms</code></pre>
+
+<h2>Checklist: common wins</h2>
+<table>
+  <tr><th>Area</th><th>Action</th></tr>
+  <tr><td>Database</td><td>Fix N+1 queries, add indexes, use a connection pool, select only needed columns.</td></tr>
+  <tr><td>Concurrency</td><td><code>Promise.all</code> for independent I/O. Keep-alive agents for outbound HTTP.</td></tr>
+  <tr><td>Caching</td><td>LRU in memory, Redis, HTTP caching headers, CDN.</td></tr>
+  <tr><td>Serialization</td><td>Schema-based JSON (Fastify), avoid huge payloads, paginate, stream.</td></tr>
+  <tr><td>CPU</td><td>Worker threads for heavy work. Pre-compute. Avoid sync APIs.</td></tr>
+  <tr><td>Logging</td><td>Async structured logger (pino). Do not log large objects on hot paths.</td></tr>
+  <tr><td>V8</td><td>Stable object shapes. Monomorphic hot functions. No <code>delete</code> on hot objects.</td></tr>
+  <tr><td>Infra</td><td>Use all cores (more processes). TLS and gzip at the proxy. Current Node LTS.</td></tr>
+</table>
+
+<div class="callout senior"><b>Senior insight</b><p>Use <b>Little's Law</b> for capacity talks: concurrency = throughput × latency. At 2,000 req/s and 50 ms latency, about 100 requests are in flight. If latency becomes 500 ms (slow DB), you need 1,000 in flight: pools, sockets and memory must cope. Slow dependencies cause memory growth and timeouts, not only slow responses.</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  /* ---- live lag meter ---- */
+  const N = 120, hist = [];
+  let last = performance.now();
+  const $ = id => document.getElementById(id);
+  setInterval(() => {
+    const now = performance.now();
+    const lag = Math.max(0, now - last - 50);
+    last = now;
+    hist.push(lag); if (hist.length > N) hist.shift();
+    const sorted = hist.slice().sort((a, b) => a - b);
+    $("m-cur").textContent = Math.round(lag);
+    $("m-max").textContent = Math.round(sorted[sorted.length - 1] || 0);
+    $("m-p99").textContent = Math.round(sorted[Math.floor(sorted.length * 0.99)] || 0);
+    $("lagline").setAttribute("points", hist.map((v, i) => `${(i / (N - 1)) * 600},${120 - Math.min(1, v / 500) * 120}`).join(" "));
+  }, 50);
+  $("lagline").parentNode.querySelector("line").setAttribute("y1", 120 - (100 / 500) * 120);
+  $("lagline").parentNode.querySelector("line").setAttribute("y2", 120 - (100 / 500) * 120);
+  const W = {
+    loop() { const e = performance.now() + 300; while (performance.now() < e) {} },
+    sort() { const a = Array.from({ length: 1e6 }, Math.random); a.sort((x, y) => x - y); },
+    json() { const o = Array.from({ length: 200000 }, (_, i) => ({ id: i, name: "user" + i, tags: ["a", "b", "c"], score: Math.random() })); JSON.parse(JSON.stringify(o)); }
+  };
+  document.querySelectorAll("[data-w]").forEach(b => (b.onclick = () => setTimeout(W[b.dataset.w], 0)));
+
+  /* ---- flame graph ---- */
+  const F = [
+    // [level, x0, x1, name, colorClass]
+    [0, 0, 700, "(root)", "box"],
+    [1, 0, 560, "handleRequest", "box-amber"], [1, 560, 640, "(garbage collector)", "box-purple"], [1, 640, 700, "(idle)", "box"],
+    [2, 0, 60, "authenticate", "box-amber"], [2, 60, 140, "getUser (await db)", "box-amber"], [2, 140, 560, "renderReport", "box-amber"],
+    [3, 0, 50, "jwt.verify", "box-red"], [3, 140, 220, "JSON.stringify", "box-red"], [3, 220, 540, "buildRows", "box-red"], [3, 540, 560, "fmt", "box-red"],
+    [4, 220, 300, "Array.sort", "box-red"], [4, 300, 520, "RegExp.test", "box-red"]
+  ];
+  const svg = $("flame"), H = 30, base = 170;
+  svg.innerHTML = F.map(([lv, a, b, n, c], i) => {
+    const y = base - (lv + 1) * H, w = b - a, pct = ((w / 700) * 100).toFixed(0);
+    const label = w > 40 ? n : "";
+    return `<g class="f" data-i="${i}"><title>${n} — ${pct}% of samples</title><rect class="${c}" x="${a}" y="${y}" width="${w}" height="${H - 2}" rx="2"/><text x="${a + 4}" y="${y + 18}">${IP.esc(label.length * 6.2 > w ? label.slice(0, Math.floor(w / 6.4)) : label)}</text></g>`;
+  }).join("");
+  const info = $("flame-info");
+  const show = e => {
+    const g = e.target.closest("g.f"); if (!g) return;
+    const [lv, a, b, n] = F[+g.dataset.i];
+    const self = F.filter(f => f[0] === lv + 1 && f[1] >= a && f[2] <= b).reduce((s, f) => s - (f[2] - f[1]), b - a);
+    info.innerHTML = `<b>${IP.esc(n)}</b> — total ${(((b - a) / 700) * 100).toFixed(0)}% of samples, self ${((self / 700) * 100).toFixed(0)}% (time in this function, not in children).`;
+  };
+  svg.addEventListener("mouseover", show); svg.addEventListener("click", show);
+})();
+</script>
+</body>
+</html>

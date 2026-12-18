@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  .pp-out { font-family: var(--mono); font-size: 0.85rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.7rem; min-height: 3em; white-space: pre-wrap; }
+  .redos-bars { display: flex; align-items: flex-end; gap: 6px; height: 140px; border-bottom: 1px solid var(--border); padding-top: 10px; }
+  .redos-bars div { flex: 1; background: var(--red); border-radius: 3px 3px 0 0; position: relative; min-height: 2px; transition: height .3s; }
+  .redos-bars div span { position: absolute; top: -16px; left: 50%; transform: translateX(-50%); font-size: 0.65rem; font-family: var(--mono); white-space: nowrap; }
+  .redos-x { display: flex; gap: 6px; font-family: var(--mono); font-size: 0.7rem; color: var(--muted); }
+  .redos-x span { flex: 1; text-align: center; }
+</style>
+</head>
+<body data-root=".." data-topic="security">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>Threat map for a Node API</h2>
+<div class="figure">
+<svg viewBox="0 0 700 260" role="img" aria-label="Where attacks enter a Node.js service">
+  <defs><marker id="a17" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--red)"/></marker></defs>
+  <rect class="box-accent" x="230" y="80" width="240" height="100" rx="10"/>
+  <text x="350" y="110" text-anchor="middle" font-weight="700">Your Node service</text>
+  <text x="350" y="132" text-anchor="middle" font-size="12">validate · parameterize · limit</text>
+  <text x="350" y="150" text-anchor="middle" font-size="12">least privilege · no secrets in code</text>
+  <g font-size="12">
+  <rect class="box-red" x="10" y="10" width="190" height="56" rx="8"/><text x="105" y="32" text-anchor="middle" font-weight="600">Request input</text><text x="105" y="50" text-anchor="middle">injection · proto pollution</text>
+  <rect class="box-red" x="10" y="110" width="190" height="56" rx="8"/><text x="105" y="132" text-anchor="middle" font-weight="600">Request volume / size</text><text x="105" y="150" text-anchor="middle">DoS · ReDoS · huge bodies</text>
+  <rect class="box-red" x="10" y="200" width="190" height="56" rx="8"/><text x="105" y="222" text-anchor="middle" font-weight="600">Auth</text><text x="105" y="240" text-anchor="middle">JWT misuse · weak sessions</text>
+  <rect class="box-red" x="500" y="10" width="190" height="56" rx="8"/><text x="595" y="32" text-anchor="middle" font-weight="600">Dependencies</text><text x="595" y="50" text-anchor="middle">malicious / vulnerable npm</text>
+  <rect class="box-red" x="500" y="110" width="190" height="56" rx="8"/><text x="595" y="132" text-anchor="middle" font-weight="600">Outbound calls</text><text x="595" y="150" text-anchor="middle">SSRF · metadata service</text>
+  <rect class="box-red" x="500" y="200" width="190" height="56" rx="8"/><text x="595" y="222" text-anchor="middle" font-weight="600">File system / shell</text><text x="595" y="240" text-anchor="middle">path traversal · cmd injection</text>
+  </g>
+  <path class="line-red" d="M200,38 L228,95" marker-end="url(#a17)"/><path class="line-red" d="M200,138 L228,135" marker-end="url(#a17)"/><path class="line-red" d="M200,228 L228,170" marker-end="url(#a17)"/>
+  <path class="line-red" d="M500,38 L472,95" marker-end="url(#a17)"/><path class="line-red" d="M500,138 L472,135" marker-end="url(#a17)"/><path class="line-red" d="M500,228 L472,170" marker-end="url(#a17)"/>
+</svg>
+</div>
+
+<h2>Live demo: prototype pollution</h2>
+<div class="widget">
+  <div class="w-title">A naive deep merge with attacker JSON (runs in your browser)</div>
+  <pre><code>function merge(target, src) {
+  for (const key in src) {
+    if (typeof src[key] === 'object' && src[key] !== null) {
+      if (!target[key]) target[key] = {};
+      merge(target[key], src[key]);       // key '__proto__' → Object.prototype!
+    } else target[key] = src[key];
+  }
+  return target;
+}</code></pre>
+  <label class="small">Attacker request body (JSON):</label>
+  <textarea id="ppin" rows="2">{"name": "eve", "__proto__": {"isAdmin": true}}</textarea>
+  <div class="btn-row">
+    <button class="btn" id="pp-bad" style="border-color:var(--red);color:var(--red)">Run naive merge</button>
+    <button class="btn" id="pp-good" style="border-color:var(--accent);color:var(--accent)">Run safe merge</button>
+    <button class="btn" id="pp-clean">Clean Object.prototype</button>
+  </div>
+  <div class="pp-out" id="ppout">Press a button. Then the demo checks a brand new empty object: <code>({}).isAdmin</code></div>
+</div>
+
+<h2>Live demo: ReDoS</h2>
+<div class="widget">
+  <div class="w-title">/^(a+)+$/ against "aaa…a!" (real timing in your browser)</div>
+  <p class="small">The input does not match. The engine tries every way to split the "a"s between the inner and outer <code>+</code>. The work doubles with each extra character.</p>
+  <div class="btn-row"><button class="btn primary" id="redos">Run n = 16 … 26</button><span class="small muted" id="redos-msg">The page freezes for about 1–3 seconds at the end. That is the point.</span></div>
+  <div class="redos-bars" id="bars"></div>
+  <div class="redos-x" id="barsx"></div>
+  <p class="small">Fix: <code>/^a+$/</code> (no nested quantifier) gives the same result in linear time. For user-provided patterns, use RE2.</p>
+</div>
+
+<div class="full">
+<h2>Injection: always separate code from data</h2>
+<div class="grid-2">
+<div><b class="bad">Vulnerable</b>
+<pre><code>// SQL
+db.query(`SELECT * FROM users WHERE email = '${email}'`);
+// NoSQL operator injection: body = {"password": {"$ne": null}}
+users.findOne({ email: body.email, password: body.password });
+// Shell
+exec(`git log ${branch}`);</code></pre></div>
+<div><b class="ok">Safe</b>
+<pre><code>// SQL: parameterized
+db.query('SELECT * FROM users WHERE email = $1', [email]);
+// NoSQL: validate types first
+const { email, password } = schema.parse(body); // strings only
+// Shell: no shell, args array
+execFile('git', ['log', '--', branch]);</code></pre></div>
+</div>
+
+<h2>SSRF guard</h2>
+<pre><code>const dns = require('node:dns/promises');
+const net = require('node:net');
+const ipaddr = require('ipaddr.js');
+
+async function assertPublicUrl(raw) {
+  const url = new URL(raw);
+  if (!['http:', 'https:'].includes(url.protocol)) throw new Error('bad scheme');
+  const addrs = await dns.lookup(url.hostname, { all: true });
+  for (const { address } of addrs) {
+    const range = ipaddr.parse(address).range();     // 'private', 'loopback', 'linkLocal'…
+    if (range !== 'unicast') throw new Error('blocked address');
+  }
+  return { url, address: addrs[0].address };         // connect to THIS ip (avoid DNS rebinding)
+}
+// Also: disable redirects or re-check every hop.</code></pre>
+
+<h2>JWT done right</h2>
+<pre><code>const payload = jwt.verify(token, publicKey, {
+  algorithms: ['RS256'],       // never accept 'none' or an algorithm switch
+  issuer: 'https://auth.example.com',
+  audience: 'orders-api',
+  maxAge: '15m'
+});
+// Short-lived access tokens + refresh token rotation.
+// Store in httpOnly, Secure, SameSite cookies for browsers (not localStorage).</code></pre>
+
+<h2>Hardening checklist</h2>
+<table>
+  <tr><th>Layer</th><th>Control</th></tr>
+  <tr><td>HTTP</td><td><code>helmet()</code>, strict CORS allow-list, rate limit, body size limit, timeouts</td></tr>
+  <tr><td>Input</td><td>Schema validation (zod / ajv), reject unknown keys, length limits</td></tr>
+  <tr><td>Secrets</td><td>Secret manager or env injected at deploy. Never in git. Rotate.</td></tr>
+  <tr><td>Process</td><td>Non-root user, read-only file system, <code>--permission</code> flags, minimal container image</td></tr>
+  <tr><td>Dependencies</td><td>Lockfile, <code>npm ci</code>, audit in CI, <code>--ignore-scripts</code>, review new packages</td></tr>
+  <tr><td>Errors / logs</td><td>No stack traces to clients. No secrets or PII in logs.</td></tr>
+</table>
+
+<div class="callout senior"><b>Senior insight</b><p>In Node, availability is a security property. One slow regex, one huge JSON body or one sync call blocks <b>every</b> user, because there is one event loop. So input limits and timeouts are security controls, not only performance tuning.</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  function naive(t, s) { for (const k in s) { if (typeof s[k] === "object" && s[k] !== null) { if (!t[k]) t[k] = {}; naive(t[k], s[k]); } else t[k] = s[k]; } return t; }
+  const BAD = new Set(["__proto__", "constructor", "prototype"]);
+  function safe(t, s) { for (const k of Object.keys(s)) { if (BAD.has(k)) continue; if (typeof s[k] === "object" && s[k] !== null) { if (!Object.hasOwn(t, k)) t[k] = {}; safe(t[k], s[k]); } else t[k] = s[k]; } return t; }
+  function run(fn, label) {
+    delete Object.prototype.isAdmin;
+    let body;
+    try { body = JSON.parse($("ppin").value); } catch (e) { $("ppout").textContent = "Invalid JSON: " + e.message; return; }
+    const user = fn({}, body);
+    const fresh = {};
+    const polluted = fresh.isAdmin === true;
+    $("ppout").innerHTML = `${label}\nmerged user = ${IP.esc(JSON.stringify(user))}\nconst other = {};  other.isAdmin → <b class="${polluted ? "bad" : "ok"}">${String(fresh.isAdmin)}</b>\n${polluted ? "⚠ EVERY object in this page now has isAdmin = true. Any check like if (user.isAdmin) passes." : "✓ Object.prototype is clean."}`;
+  }
+  $("pp-bad").onclick = () => run(naive, "naive merge:");
+  $("pp-good").onclick = () => run(safe, "safe merge (skips __proto__, constructor, prototype):");
+  $("pp-clean").onclick = () => { delete Object.prototype.isAdmin; $("ppout").textContent = "Cleaned. ({}).isAdmin → " + ({}).isAdmin; };
+
+  $("redos").onclick = () => {
+    const ns = []; for (let n = 16; n <= 26; n++) ns.push(n);
+    $("bars").innerHTML = ns.map(() => "<div></div>").join("");
+    $("barsx").innerHTML = ns.map(n => `<span>${n}</span>`).join("");
+    const times = [];
+    let k = 0;
+    $("redos-msg").textContent = "Running…";
+    (function step() {
+      const n = ns[k];
+      const s = "a".repeat(n) + "!";
+      const t0 = performance.now();
+      /^(a+)+$/.test(s);
+      times.push(performance.now() - t0);
+      const max = Math.max(...times, 1);
+      [...$("bars").children].forEach((d, i) => { if (times[i] !== undefined) { d.style.height = Math.max(2, (times[i] / max) * 120) + "px"; d.innerHTML = `<span>${times[i] < 10 ? times[i].toFixed(1) : Math.round(times[i])}ms</span>`; } });
+      if (++k < ns.length) setTimeout(step, 30);
+      else $("redos-msg").innerHTML = `n = 26 took <b class="bad">${Math.round(times[times.length - 1])} ms</b> for 27 characters. Each +1 character ≈ ×2 time. A 40-character input would take hours.`;
+    })();
+  };
+})();
+</script>
+</body>
+</html>

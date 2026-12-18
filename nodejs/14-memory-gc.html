@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory & GC</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  .heap { display: grid; grid-template-columns: 1fr 2fr; gap: 0.8rem; }
+  @media (max-width: 700px) { .heap { grid-template-columns: 1fr; } }
+  .space { border: 2px solid var(--border); border-radius: 10px; padding: 0.5rem; min-height: 130px; }
+  .space h4 { margin: 0 0 0.4rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); display: flex; justify-content: space-between; }
+  .space.young { border-color: var(--blue); }
+  .space.old { border-color: var(--purple); }
+  .cells { display: flex; flex-wrap: wrap; gap: 5px; }
+  .obj { width: 42px; height: 42px; border-radius: 7px; font-size: 0.7rem; font-family: var(--mono); display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; border: 2px solid; user-select: none; transition: transform .15s; }
+  .obj:hover { transform: scale(1.08); }
+  .obj.live { background: var(--accent-soft); border-color: var(--accent); }
+  .obj.dead { background: var(--surface-2); border-color: var(--border); border-style: dashed; color: var(--muted); }
+  .obj.new { animation: pop .3s; }
+  @keyframes pop { from { transform: scale(.3); } to { transform: scale(1); } }
+  .gstats { display: flex; gap: 1.2rem; flex-wrap: wrap; font-size: 0.85rem; margin: 0.5rem 0; }
+  .gstats b { font-family: var(--mono); }
+  .glog { font-size: 0.85rem; min-height: 2.6em; }
+</style>
+</head>
+<body data-root=".." data-topic="memory">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>The V8 heap</h2>
+<div class="figure">
+<svg viewBox="0 0 700 230" role="img" aria-label="V8 heap spaces">
+  <defs><marker id="a14" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
+  <rect class="box-blue" x="10" y="20" width="250" height="140" rx="10"/>
+  <text x="135" y="42" text-anchor="middle" font-weight="600">Young generation (new space)</text>
+  <rect class="box" x="25" y="55" width="105" height="60" rx="6"/><text x="77" y="82" text-anchor="middle" font-size="13">from-space</text><text x="77" y="100" text-anchor="middle" font-size="11" class="t-muted">allocate here</text>
+  <rect class="box" x="140" y="55" width="105" height="60" rx="6"/><text x="192" y="82" text-anchor="middle" font-size="13">to-space</text><text x="192" y="100" text-anchor="middle" font-size="11" class="t-muted">live copied here</text>
+  <text x="135" y="140" text-anchor="middle" font-size="12">Scavenge: fast, frequent, small</text>
+  <rect class="box-purple" x="330" y="20" width="360" height="140" rx="10"/>
+  <text x="510" y="42" text-anchor="middle" font-weight="600">Old generation (old space)</text>
+  <text x="510" y="72" text-anchor="middle" font-size="13">objects that survived 2 scavenges</text>
+  <text x="510" y="98" text-anchor="middle" font-size="13">Mark-Sweep-Compact: slower, less frequent</text>
+  <text x="510" y="124" text-anchor="middle" font-size="12" class="t-muted">limit: --max-old-space-size (MB)</text>
+  <path class="line" d="M260,90 L328,90" marker-end="url(#a14)"/><text x="294" y="82" text-anchor="middle" font-size="11">promote</text>
+  <rect class="box" x="10" y="175" width="220" height="44" rx="8"/><text x="120" y="202" text-anchor="middle" font-size="12">Large object space (never moved)</text>
+  <rect class="box" x="240" y="175" width="160" height="44" rx="8"/><text x="320" y="202" text-anchor="middle" font-size="12">Code space (JIT)</text>
+  <rect class="box-amber" x="410" y="175" width="280" height="44" rx="8"/><text x="550" y="202" text-anchor="middle" font-size="12">Outside heap: Buffers, native memory</text>
+</svg>
+<div class="cap">Generational hypothesis: most objects die young. So V8 cleans the small young space often and cheaply.</div>
+</div>
+
+<h2>Interactive: garbage collector simulator</h2>
+<div class="widget">
+  <div class="w-title">Allocate objects, then run GC</div>
+  <p class="small muted">Green = reachable from a root (live). Grey dashed = no references (garbage). <b>Click an object</b> to add or remove its reference. The number is its age (scavenges survived).</p>
+  <div class="btn-row">
+    <button class="btn primary" id="al1">Allocate 1</button>
+    <button class="btn primary" id="al4">Allocate 4</button>
+    <button class="btn" id="sc">Run Scavenge (minor GC)</button>
+    <button class="btn" id="ms">Run Mark-Sweep (major GC)</button>
+    <button class="btn" id="rs">Reset</button>
+    <label class="small"><input type="checkbox" id="leak"> Leak mode: push every object into a global array</label>
+  </div>
+  <div class="heap">
+    <div class="space young"><h4><span>Young (max 8)</span><span id="yc"></span></h4><div class="cells" id="young"></div></div>
+    <div class="space old"><h4><span>Old (max 24)</span><span id="oc"></span></h4><div class="cells" id="old"></div></div>
+  </div>
+  <div class="gstats"><span>Minor GCs: <b id="s1">0</b></span><span>Major GCs: <b id="s2">0</b></span><span>Promoted: <b id="s3">0</b></span><span>Freed: <b id="s4">0</b></span></div>
+  <div class="glog callout note" id="glog"><b>Ready</b><p>Allocate objects. About 70% die young (no reference).</p></div>
+</div>
+
+<div class="full">
+<h2>Classic leaks in code</h2>
+<div class="grid-2">
+<div><b class="bad">Unbounded cache</b>
+<pre><code>const cache = new Map();
+app.get('/user/:id', async (req, res) => {
+  if (!cache.has(req.params.id))
+    cache.set(req.params.id, await db.get(req.params.id));
+  res.json(cache.get(req.params.id));  // grows forever
+});</code></pre></div>
+<div><b class="ok">Bounded LRU with TTL</b>
+<pre><code>const { LRUCache } = require('lru-cache');
+const cache = new LRUCache({ max: 10_000, ttl: 60_000 });
+// old entries are removed → memory is bounded</code></pre></div>
+<div><b class="bad">Closure keeps a big object</b>
+<pre><code>function handler(req) {
+  const big = loadHugeReport();       // 50 MB
+  setInterval(() => {                  // never cleared
+    console.log(big.title);            // keeps all 50 MB
+  }, 60_000);
+}</code></pre></div>
+<div><b class="ok">Keep only what you need, clear timers</b>
+<pre><code>function handler(req) {
+  const { title } = loadHugeReport(); // 50 MB can be freed
+  const t = setInterval(() => console.log(title), 60_000);
+  req.on('close', () => clearInterval(t));
+}</code></pre></div>
+</div>
+
+<h2>Diagnose in production</h2>
+<pre><code># Heap snapshot on a signal (no restart needed)
+node --heapsnapshot-signal=SIGUSR2 server.js
+kill -USR2 &lt;pid&gt;
+
+# Write a snapshot automatically when the heap is near its limit
+node --heapsnapshot-near-heap-limit=2 --max-old-space-size=1536 server.js
+
+# Sampling heap profiler (low overhead)
+node --heap-prof server.js</code></pre>
+<pre><code>// In code
+const v8 = require('node:v8');
+v8.writeHeapSnapshot();               // blocks while it writes: use with care
+console.log(process.memoryUsage());   // rss, heapTotal, heapUsed, external, arrayBuffers
+console.log(v8.getHeapStatistics().heap_size_limit / 1024 / 1024, 'MB limit');</code></pre>
+
+<h3>The 3-snapshot technique</h3>
+<ol>
+  <li>Warm up the app. Take snapshot <b>A</b>.</li>
+  <li>Run the suspected action N times. Take snapshot <b>B</b>.</li>
+  <li>Run it N times again. Take snapshot <b>C</b>.</li>
+  <li>In DevTools, view C in "Comparison" or "Objects allocated between B and C". Objects that grow by about N each round are the leak.</li>
+  <li>Follow the <b>Retainers</b> panel to find which root keeps them alive.</li>
+</ol>
+
+<div class="callout senior"><b>Senior insight</b><p>Taking a heap snapshot pauses the process and can need as much extra memory as the heap itself. Do it on one instance taken out of the load balancer. In Kubernetes, raise the memory limit for that pod, or the snapshot itself causes an OOM kill.</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  let young, old, id, st;
+  function reset() { young = []; old = []; id = 0; st = { minor: 0, major: 0, promoted: 0, freed: 0 }; msg("Ready", "Allocate objects. About 70% die young (no reference).", "note"); draw(); }
+  function msg(t, p, kind = "note") { $("glog").className = "glog callout " + kind; $("glog").innerHTML = `<b>${t}</b><p>${p}</p>`; }
+  function cell(o, where) { return `<div class="obj ${o.live ? "live" : "dead"} ${o.fresh ? "new" : ""}" data-w="${where}" data-id="${o.id}" title="click to toggle reference"><span>#${o.id}</span><span>${where === "y" ? "age " + o.age : "old"}</span></div>`; }
+  function draw() {
+    $("young").innerHTML = young.map(o => cell(o, "y")).join("");
+    $("old").innerHTML = old.map(o => cell(o, "o")).join("");
+    $("yc").textContent = `${young.length}/8`; $("oc").textContent = `${old.length}/24`;
+    $("s1").textContent = st.minor; $("s2").textContent = st.major; $("s3").textContent = st.promoted; $("s4").textContent = st.freed;
+    young.concat(old).forEach(o => (o.fresh = false));
+  }
+  function scavenge(auto) {
+    st.minor++;
+    const dead = young.filter(o => !o.live).length;
+    const promote = young.filter(o => o.live && o.age >= 1);
+    const stay = young.filter(o => o.live && o.age < 1);
+    stay.forEach(o => o.age++);
+    st.freed += dead; st.promoted += promote.length;
+    old.push(...promote);
+    young = stay;
+    msg(`${auto ? "Young space full → automatic " : ""}Scavenge`, `Freed <b>${dead}</b> dead objects (no cost for them). Copied <b>${stay.length}</b> live objects to to-space (age +1). Promoted <b>${promote.length}</b> to old space.`, "note");
+    if (old.length > 24) oom();
+  }
+  function oom() {
+    msg("FATAL ERROR: Reached heap limit — JavaScript heap out of memory", "Old space is full of <b>live</b> objects. GC cannot free reachable objects. The process crashes. This is what a leak looks like.", "danger");
+    old = old.slice(0, 24);
+  }
+  function alloc(n) {
+    for (let k = 0; k < n; k++) {
+      if (young.length >= 8) scavenge(true);
+      young.push({ id: ++id, age: 0, live: $("leak").checked || Math.random() < 0.3, fresh: true });
+    }
+    draw();
+  }
+  $("al1").onclick = () => alloc(1);
+  $("al4").onclick = () => alloc(4);
+  $("sc").onclick = () => { scavenge(false); draw(); };
+  $("ms").onclick = () => {
+    st.major++;
+    const dead = old.filter(o => !o.live).length;
+    old = old.filter(o => o.live); st.freed += dead;
+    msg("Mark-Sweep-Compact", dead ? `Marked live objects from the roots. Swept <b>${dead}</b> dead objects from old space. Compacted the rest.` : `Freed <b>0</b> objects. Every old object is still reachable. ${$("leak").checked ? "The global array holds them all: a leak." : ""}`, dead ? "note" : "warn");
+    draw();
+  };
+  $("rs").onclick = reset;
+  document.querySelector(".heap").addEventListener("click", e => {
+    const el = e.target.closest(".obj"); if (!el) return;
+    const arr = el.dataset.w === "y" ? young : old;
+    const o = arr.find(x => x.id === +el.dataset.id); o.live = !o.live; draw();
+  });
+  reset();
+})();
+</script>
+</body>
+</html>

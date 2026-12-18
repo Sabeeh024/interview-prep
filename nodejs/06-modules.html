@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modules</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  .fs-tree { font-family: var(--mono); font-size: 0.8rem; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.8rem; white-space: pre; line-height: 1.5; overflow-x: auto; }
+  .attempts { list-style: none; padding: 0; font-family: var(--mono); font-size: 0.82rem; }
+  .attempts li { padding: 0.2rem 0.5rem; border-radius: 4px; margin: 2px 0; opacity: 0; transform: translateX(-6px); transition: .25s; }
+  .attempts li.show { opacity: 1; transform: none; }
+  .attempts li.miss { color: var(--muted); }
+  .attempts li.hit { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .attempts li.err { background: var(--red-soft); color: var(--red); font-weight: 600; }
+  .attempts li.info { color: var(--blue); }
+</style>
+</head>
+<body data-root=".." data-topic="modules">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>CommonJS vs ESM: how loading works</h2>
+<div class="figure">
+<svg viewBox="0 0 700 250" role="img" aria-label="CJS and ESM loading phases">
+  <defs><marker id="a6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
+  <text x="10" y="24" font-weight="700">CommonJS — one synchronous step per require()</text>
+  <rect class="box-amber" x="10" y="36" width="150" height="50" rx="8"/><text x="85" y="66" text-anchor="middle" font-size="13">resolve path</text>
+  <rect class="box-amber" x="190" y="36" width="150" height="50" rx="8"/><text x="265" y="66" text-anchor="middle" font-size="13">read + wrap file</text>
+  <rect class="box-amber" x="370" y="36" width="150" height="50" rx="8"/><text x="445" y="66" text-anchor="middle" font-size="13">execute now</text>
+  <rect class="box-amber" x="550" y="36" width="140" height="50" rx="8"/><text x="620" y="58" text-anchor="middle" font-size="13">cache +</text><text x="620" y="76" text-anchor="middle" font-size="13">return exports</text>
+  <path class="line" d="M160,61 L188,61" marker-end="url(#a6)"/><path class="line" d="M340,61 L368,61" marker-end="url(#a6)"/><path class="line" d="M520,61 L548,61" marker-end="url(#a6)"/>
+  <text x="10" y="134" font-weight="700">ESM — 3 phases for the whole graph</text>
+  <rect class="box-blue" x="10" y="146" width="200" height="60" rx="8"/><text x="110" y="172" text-anchor="middle" font-size="13" font-weight="600">1. Construction</text><text x="110" y="192" text-anchor="middle" font-size="12" class="t-muted">find, fetch, parse all files</text>
+  <rect class="box-blue" x="250" y="146" width="200" height="60" rx="8"/><text x="350" y="172" text-anchor="middle" font-size="13" font-weight="600">2. Linking</text><text x="350" y="192" text-anchor="middle" font-size="12" class="t-muted">connect imports ↔ exports</text>
+  <rect class="box-blue" x="490" y="146" width="200" height="60" rx="8"/><text x="590" y="172" text-anchor="middle" font-size="13" font-weight="600">3. Evaluation</text><text x="590" y="192" text-anchor="middle" font-size="12" class="t-muted">run code, deepest first</text>
+  <path class="line" d="M210,176 L248,176" marker-end="url(#a6)"/><path class="line" d="M450,176 L488,176" marker-end="url(#a6)"/>
+  <text x="350" y="236" text-anchor="middle" font-size="12" class="t-muted">Imports are known before any code runs → static analysis, tree-shaking, live bindings, top-level await</text>
+</svg>
+</div>
+
+<div class="full">
+<h2>The CommonJS module wrapper</h2>
+<pre><code>// Node wraps every CJS file like this:
+(function (exports, require, module, __filename, __dirname) {
+  const x = 1;              // local to this file
+  module.exports = { x };   // what require() returns
+});</code></pre>
+<div class="grid-2">
+<div><b>Correct</b><pre><code>module.exports = { a, b };
+exports.c = 3;  // OK: adds to the same object</code></pre></div>
+<div><b>Wrong</b><pre><code>exports = { a, b };
+// only changes the local variable;
+// require() still returns the old object</code></pre></div>
+</div>
+</div>
+
+<h2>Interactive: require() resolution</h2>
+<div class="widget">
+  <div class="w-title">See which files Node tries</div>
+  <div class="grid-2">
+    <div>
+      <div class="small muted">Fake project. The calling file is <code>/app/src/index.js</code>.</div>
+      <div class="fs-tree" id="tree"></div>
+    </div>
+    <div>
+      <label class="small">require( <select id="spec"></select> )</label>
+      <div class="btn-row"><button class="btn primary" id="go">Resolve</button></div>
+      <ul class="attempts" id="att"></ul>
+    </div>
+  </div>
+</div>
+
+<div class="full">
+<h2>Live bindings vs copies</h2>
+<div class="grid-2">
+<div><b>CommonJS: copy of the value</b>
+<pre><code>// counter.js
+let count = 0;
+module.exports = { count, inc: () => count++ };
+// main.js
+const c = require('./counter');
+c.inc();
+console.log(c.count); // 0  (copy)</code></pre></div>
+<div><b>ESM: live binding</b>
+<pre><code>// counter.mjs
+export let count = 0;
+export const inc = () => count++;
+// main.mjs
+import { count, inc } from './counter.mjs';
+inc();
+console.log(count); // 1  (live)</code></pre></div>
+</div>
+
+<h2>Circular dependencies</h2>
+<pre><code>// a.js
+exports.loaded = false;
+const b = require('./b');
+console.log('in a, b.loaded =', b.loaded);
+exports.loaded = true;
+
+// b.js
+const a = require('./a');           // a is not finished yet!
+console.log('in b, a.loaded =', a.loaded);
+exports.loaded = true;
+
+// node a.js</code></pre>
+<pre class="out">in b, a.loaded = false
+in a, b.loaded = true</pre>
+<p>Node does not loop forever. It returns the <b>unfinished</b> exports of <code>a.js</code> to <code>b.js</code>.</p>
+
+<h2>ESM in Node: the practical details</h2>
+<pre><code>// package.json: { "type": "module" }  → .js files are ESM
+import fs from 'node:fs/promises';
+import { helper } from './helper.js';      // extension is required
+import data from './data.json' with { type: 'json' };
+
+const here = import.meta.dirname;          // no __dirname in ESM
+const cfg = await fs.readFile(`${here}/cfg.txt`, 'utf8'); // top-level await
+
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url); // use require in ESM if needed
+
+const mod = await import('./plugin.js');   // dynamic import works in CJS and ESM</code></pre>
+
+<div class="callout senior"><b>Senior insight</b><p>For a library today: publish ESM (or dual with care), define <code>"exports"</code> with <code>types</code>/<code>import</code>/<code>require</code> conditions, and test both entry points. Recent Node can <code>require()</code> a synchronous ES module, so ESM-only libraries are now practical for CJS users too.</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  const FILES = {
+    "/app/src/index.js": 1, "/app/src/utils.js": 1, "/app/src/config.json": 1,
+    "/app/src/lib/index.js": 1,
+    "/app/node_modules/lodash/package.json": { main: "lodash.js" }, "/app/node_modules/lodash/lodash.js": 1,
+    "/app/node_modules/express/package.json": { exports: { ".": "./index.js" } }, "/app/node_modules/express/index.js": 1,
+    "/app/node_modules/express/lib/router.js": 1
+  };
+  document.getElementById("tree").textContent =
+`/app
+├─ src/
+│  ├─ index.js        ← caller
+│  ├─ utils.js
+│  ├─ config.json
+│  └─ lib/
+│     └─ index.js
+└─ node_modules/
+   ├─ lodash/
+   │  ├─ package.json  { "main": "lodash.js" }
+   │  └─ lodash.js
+   └─ express/
+      ├─ package.json  { "exports": { ".": "./index.js" } }
+      ├─ index.js
+      └─ lib/router.js`;
+  const SPECS = ["fs", "node:fs", "./utils", "./config", "./lib", "../src/utils.js", "lodash", "express", "express/lib/router", "./missing", "left-pad"];
+  const sel = document.getElementById("spec");
+  sel.innerHTML = SPECS.map(s => `<option>'${s}'</option>`).join("");
+  const exists = p => !!FILES[p];
+  function norm(p) { const out = []; p.split("/").forEach(s => { if (!s || s === ".") return; if (s === "..") out.pop(); else out.push(s); }); return "/" + out.join("/"); }
+
+  function resolve(spec) {
+    const A = [];
+    const CORE = ["fs", "path", "http", "events"];
+    const bare = spec.replace(/^node:/, "");
+    if (spec.startsWith("node:") || CORE.includes(spec)) { A.push(["hit", `core module '${bare}' → built-in, no file read`]); return A; }
+    function asFile(X) {
+      for (const ext of ["", ".js", ".json", ".node"]) {
+        const p = X + ext;
+        if (exists(p) && typeof FILES[p] !== "object") { A.push(["hit", `${p}  ✓ found`]); return true; }
+        A.push(["miss", `${p}  ✗`]);
+      }
+      return false;
+    }
+    function asDir(X) {
+      const pj = X + "/package.json";
+      if (exists(pj) && FILES[pj].main) { A.push(["info", `${pj} → "main": "${FILES[pj].main}"`]); if (asFile(norm(X + "/" + FILES[pj].main))) return true; }
+      else A.push(["miss", `${pj}  ✗ (no "main")`]);
+      for (const f of ["index.js", "index.json", "index.node"]) {
+        const p = X + "/" + f;
+        if (exists(p)) { A.push(["hit", `${p}  ✓ found`]); return true; }
+        A.push(["miss", `${p}  ✗`]);
+      }
+      return false;
+    }
+    if (/^(\.\.?\/|\/)/.test(spec)) {
+      const X = norm("/app/src/" + spec);
+      A.push(["info", `relative path → X = ${X}`]);
+      if (asFile(X) || asDir(X)) return A;
+      A.push(["err", `Error: Cannot find module '${spec}' (MODULE_NOT_FOUND)`]);
+      return A;
+    }
+    const [name, ...rest] = spec.split("/");
+    const sub = rest.length ? "./" + rest.join("/") : ".";
+    for (const dir of ["/app/src/node_modules", "/app/node_modules", "/node_modules"]) {
+      const pkg = dir + "/" + name;
+      const pj = pkg + "/package.json";
+      if (!exists(pj)) { A.push(["miss", `${pkg}  ✗ (not here, go up)`]); continue; }
+      A.push(["info", `${pkg}  found the package`]);
+      const ex = FILES[pj].exports;
+      if (ex) {
+        A.push(["info", `package.json has "exports" → only listed paths are public`]);
+        if (ex[sub]) { A.push(["hit", `${norm(pkg + "/" + ex[sub])}  ✓ via exports["${sub}"]`]); return A; }
+        A.push(["err", `Error: Package subpath '${sub}' is not defined by "exports" (ERR_PACKAGE_PATH_NOT_EXPORTED)`]);
+        return A;
+      }
+      const X = norm(pkg + (rest.length ? "/" + rest.join("/") : ""));
+      if (asFile(X) || asDir(X)) return A;
+    }
+    A.push(["err", `Error: Cannot find module '${spec}' (MODULE_NOT_FOUND)`]);
+    return A;
+  }
+  let tids = [];
+  document.getElementById("go").onclick = () => {
+    tids.forEach(clearTimeout); tids = [];
+    const spec = sel.value.slice(1, -1);
+    const list = resolve(spec);
+    const ul = document.getElementById("att");
+    ul.innerHTML = list.map(([c, t]) => `<li class="${c}">${IP.esc(t)}</li>`).join("");
+    [...ul.children].forEach((li, i) => tids.push(setTimeout(() => li.classList.add("show"), i * 220)));
+  };
+  sel.onchange = () => document.getElementById("go").click();
+  document.getElementById("go").click();
+})();
+</script>
+</body>
+</html>

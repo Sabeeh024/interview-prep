@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scaling</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  .rr { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: center; }
+  @media (max-width: 700px) { .rr { grid-template-columns: 1fr; } }
+  .primary-box { border: 2px solid var(--purple); background: var(--purple-soft); border-radius: 10px; padding: 0.8rem; text-align: center; }
+  .workers { display: grid; gap: 6px; }
+  .worker { border: 2px solid var(--border); border-radius: 8px; padding: 0.4rem 0.7rem; display: flex; justify-content: space-between; align-items: center; background: var(--surface-2); transition: border-color .2s, background .2s; font-size: 0.88rem; }
+  .worker.hit { border-color: var(--accent); background: var(--accent-soft); }
+  .worker.dead { border-color: var(--red); background: var(--red-soft); opacity: .7; }
+  .worker .cnt { font-family: var(--mono); font-weight: 700; }
+  .scn { border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.8rem; margin: 6px 0; background: var(--surface); }
+  .scn .opts { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.4rem; }
+  .scn .why { font-size: 0.85rem; margin-top: 0.4rem; display: none; }
+  .scn.done .why { display: block; }
+</style>
+</head>
+<body data-root=".." data-topic="scaling">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>Three tools side by side</h2>
+<div class="figure">
+<svg viewBox="0 0 700 270" role="img" aria-label="cluster, worker_threads and child_process compared">
+  <g font-size="12">
+  <text x="115" y="20" text-anchor="middle" font-weight="700" font-size="14">cluster</text>
+  <rect class="box-purple" x="15" y="30" width="200" height="40" rx="6"/><text x="115" y="55" text-anchor="middle">primary process :3000</text>
+  <rect class="box-accent" x="15" y="90" width="60" height="60" rx="6"/><text x="45" y="116" text-anchor="middle">proc</text><text x="45" y="132" text-anchor="middle">heap</text>
+  <rect class="box-accent" x="85" y="90" width="60" height="60" rx="6"/><text x="115" y="116" text-anchor="middle">proc</text><text x="115" y="132" text-anchor="middle">heap</text>
+  <rect class="box-accent" x="155" y="90" width="60" height="60" rx="6"/><text x="185" y="116" text-anchor="middle">proc</text><text x="185" y="132" text-anchor="middle">heap</text>
+  <path class="line" d="M115,70 L45,90 M115,70 L115,90 M115,70 L185,90"/>
+  <text x="115" y="175" text-anchor="middle">separate memory · IPC</text>
+  <text x="115" y="193" text-anchor="middle" class="t-muted">use: HTTP on all cores</text>
+
+  <text x="350" y="20" text-anchor="middle" font-weight="700" font-size="14">worker_threads</text>
+  <rect class="box-amber" x="250" y="30" width="200" height="140" rx="8"/><text x="350" y="48" text-anchor="middle">one process</text>
+  <rect class="box-blue" x="262" y="58" width="80" height="44" rx="6"/><text x="302" y="77" text-anchor="middle">main</text><text x="302" y="93" text-anchor="middle">isolate</text>
+  <rect class="box-blue" x="358" y="58" width="80" height="44" rx="6"/><text x="398" y="77" text-anchor="middle">worker</text><text x="398" y="93" text-anchor="middle">isolate</text>
+  <rect class="box" x="262" y="114" width="176" height="44" rx="6"/><text x="350" y="133" text-anchor="middle">SharedArrayBuffer</text><text x="350" y="149" text-anchor="middle" class="t-muted">(optional shared memory)</text>
+  <text x="350" y="193" text-anchor="middle" class="t-muted">use: CPU-heavy JS</text>
+
+  <text x="585" y="20" text-anchor="middle" font-weight="700" font-size="14">child_process</text>
+  <rect class="box-accent" x="485" y="30" width="200" height="40" rx="6"/><text x="585" y="55" text-anchor="middle">node app</text>
+  <rect class="box-red" x="485" y="100" width="200" height="50" rx="6"/><text x="585" y="122" text-anchor="middle">any program</text><text x="585" y="140" text-anchor="middle" class="t-muted">ffmpeg · git · python · node</text>
+  <path class="line" d="M585,70 L585,100"/><text x="595" y="90">stdin/stdout/IPC</text>
+  <text x="585" y="193" text-anchor="middle" class="t-muted">use: run external tools</text>
+  </g>
+  <text x="350" y="240" text-anchor="middle" font-size="13">Isolation: child_process ≈ cluster (separate processes) &gt; worker_threads (same process)</text>
+  <text x="350" y="260" text-anchor="middle" font-size="13">Startup cost and memory: worker_threads lowest · processes higher</text>
+</svg>
+</div>
+
+<h2>Interactive: cluster round-robin</h2>
+<div class="widget">
+  <div class="w-title">The primary gives each new connection to the next worker</div>
+  <div class="rr">
+    <div class="primary-box"><b>Primary</b><div class="small">accepts on :3000</div>
+      <div class="btn-row" style="justify-content:center">
+        <button class="btn primary" id="req">Send 1 request</button>
+        <button class="btn" id="req10">Send 10</button>
+        <button class="btn" id="kill">Crash a worker</button>
+      </div>
+      <div class="small" id="rrmsg"></div>
+    </div>
+    <div class="workers" id="workers"></div>
+  </div>
+</div>
+
+<div class="full">
+<h2>Code: cluster</h2>
+<pre><code>const cluster = require('node:cluster');
+const os = require('node:os');
+const http = require('node:http');
+
+if (cluster.isPrimary) {
+  for (let i = 0; i < os.availableParallelism(); i++) cluster.fork();
+  cluster.on('exit', (w, code) => {
+    console.log(`worker ${w.process.pid} died (${code}), starting a new one`);
+    cluster.fork();
+  });
+} else {
+  http.createServer((req, res) => res.end(`pid ${process.pid}`)).listen(3000);
+}</code></pre>
+
+<h2>Code: worker_threads with transfer</h2>
+<pre><code>// main.js
+const { Worker } = require('node:worker_threads');
+const w = new Worker('./resize.js');
+const pixels = new Uint8Array(50_000_000);
+w.postMessage(pixels, [pixels.buffer]);   // transfer: zero copy, main loses access
+w.on('message', out => console.log('done', out.byteLength));
+
+// resize.js
+const { parentPort } = require('node:worker_threads');
+parentPort.on('message', px => {
+  const out = heavyResize(px);             // CPU work off the main thread
+  parentPort.postMessage(out, [out.buffer]);
+});</code></pre>
+
+<h2>Code: child_process safely</h2>
+<pre><code>const { execFile, spawn } = require('node:child_process');
+
+// DANGER: shell injection if name = "x; rm -rf /"
+// exec(`convert ${name} out.png`)
+
+// SAFE: no shell, args are an array
+execFile('convert', [name, 'out.png'], (err, stdout) => { /* ... */ });
+
+// Stream large output
+const p = spawn('ffmpeg', ['-i', input, '-f', 'mp3', 'pipe:1']);
+p.stdout.pipe(res);
+p.on('close', code => console.log('exit', code));</code></pre>
+</div>
+
+<h2>Interactive: pick the right tool</h2>
+<div class="widget">
+  <div class="w-title">Scenarios</div>
+  <div id="scn"></div>
+</div>
+
+<div class="callout senior full"><b>Senior insight</b><p>Scaling choices depend on the platform. On Kubernetes: one Node process per pod, set CPU requests to about one core, and scale pods horizontally. Use <code>worker_threads</code> only for CPU hotspots. Use queues to move slow work out of the request path. Cluster is most useful on a single VM without an orchestrator.</p></div>
+
+</div></main></div>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const N = 4; let ws = Array.from({ length: N }, (_, i) => ({ pid: 4100 + i, n: 0, dead: false })), next = 0;
+  function draw(hit = -1) {
+    $("workers").innerHTML = ws.map((w, i) => `<div class="worker ${i === hit ? "hit" : ""} ${w.dead ? "dead" : ""}"><span>worker pid ${w.pid}${w.dead ? " 💥 restarting…" : ""}</span><span class="cnt">${w.n}</span></div>`).join("");
+  }
+  function send() {
+    for (let k = 0; k < N; k++) {
+      const i = (next + k) % N;
+      if (!ws[i].dead) { ws[i].n++; next = (i + 1) % N; draw(i); $("rrmsg").textContent = `→ request sent to pid ${ws[i].pid}`; return; }
+    }
+  }
+  $("req").onclick = send;
+  $("req10").onclick = () => { let k = 0; const t = setInterval(() => { send(); if (++k >= 10) clearInterval(t); }, 150); };
+  $("kill").onclick = () => {
+    const alive = ws.map((w, i) => (!w.dead ? i : -1)).filter(i => i >= 0);
+    if (alive.length < 2) return;
+    const i = alive[Math.floor(Math.random() * alive.length)];
+    ws[i].dead = true; draw(); $("rrmsg").textContent = `pid ${ws[i].pid} crashed. Others continue. The primary forks a new worker.`;
+    setTimeout(() => { ws[i] = { pid: 4100 + Math.floor(Math.random() * 900), n: 0, dead: false }; draw(); $("rrmsg").textContent = "New worker is ready."; }, 1800);
+  };
+  draw();
+
+  const S = [
+    ["Your Express API must use all 8 cores of one VM.", "cluster", "Several processes share port 3000. Each runs its own event loop on one core."],
+    ["Each request needs 300 ms of CPU to compute a PDF layout in JS.", "worker_threads", "CPU-heavy JS in the same app. Use a worker pool so that the main loop stays free."],
+    ["You must convert uploaded videos with ffmpeg.", "child_process", "ffmpeg is an external program. Use spawn() and stream its output."],
+    ["Your API makes 50 parallel HTTP calls to other services.", "none", "This is I/O. Node already does it concurrently on one thread. Threads give no benefit."],
+    ["You need to run an untrusted user script with a crash isolation boundary.", "child_process", "A separate process (ideally in a container/sandbox) isolates crashes and memory. worker_threads share the process. vm is not a security boundary."],
+    ["You parse a 200 MB JSON file once per hour in a server.", "worker_threads", "JSON.parse of 200 MB blocks for seconds. Do it in a worker (or stream-parse)."]
+  ];
+  const OPTS = [["cluster", "cluster"], ["worker_threads", "worker_threads"], ["child_process", "child_process"], ["none", "nothing (async I/O)"]];
+  $("scn").innerHTML = S.map(([t], i) => `<div class="scn" data-i="${i}"><div>${i + 1}. ${IP.esc(t)}</div><div class="opts">${OPTS.map(([k, l]) => `<button class="btn" data-k="${k}">${l}</button>`).join("")}</div><div class="why"></div></div>`).join("");
+  $("scn").querySelectorAll(".scn").forEach(row => row.querySelectorAll("button").forEach(b => b.onclick = () => {
+    const [, ans, why] = S[+row.dataset.i];
+    const ok = b.dataset.k === ans;
+    row.classList.add("done");
+    row.querySelectorAll("button").forEach(x => { x.disabled = true; if (x.dataset.k === ans) x.classList.add("on-learned"); });
+    if (!ok) b.classList.add("on-revise");
+    row.querySelector(".why").innerHTML = `<b class="${ok ? "ok" : "bad"}">${ok ? "Correct." : "Not this one."}</b> ${why}`;
+  }));
+})();
+</script>
+</body>
+</html>

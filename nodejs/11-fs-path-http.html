@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fs, path, http</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  .pin { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; font-family: var(--mono); font-size: 0.85rem; }
+  .pin input { width: 9em; font-family: var(--mono) !important; }
+  .pres td:first-child { font-family: var(--mono); white-space: nowrap; }
+  .pres td:last-child { font-family: var(--mono); font-weight: 600; color: var(--accent); }
+</style>
+</head>
+<body data-root=".." data-topic="core-modules">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>path: interactive playground</h2>
+<div class="widget">
+  <div class="w-title">POSIX path functions (cwd = /home/app)</div>
+  <div class="pin">segments:
+    <input type="text" id="s1" value="/srv/data">
+    <input type="text" id="s2" value="../logs/">
+    <input type="text" id="s3" value="app.log">
+  </div>
+  <div class="btn-row small">Presets:
+    <button class="btn" data-p="/a|/b|c">/a, /b, c</button>
+    <button class="btn" data-p="uploads|../../etc|passwd">traversal</button>
+    <button class="btn" data-p="src|./lib/|index.js">relative</button>
+    <button class="btn" data-p="/tmp/|archive.tar.gz|">.tar.gz</button>
+  </div>
+  <table class="pres" id="pres"></table>
+</div>
+
+<div class="full">
+<h2>fs: three API styles</h2>
+<div class="grid-3">
+<div><b class="small">Sync (startup only)</b>
+<pre><code>const fs = require('node:fs');
+const cfg = JSON.parse(
+  fs.readFileSync('cfg.json', 'utf8')
+);</code></pre></div>
+<div><b class="small">Callback</b>
+<pre><code>fs.readFile('a.txt', 'utf8',
+  (err, txt) => {
+    if (err) return fail(err);
+    use(txt);
+  });</code></pre></div>
+<div><b class="small">Promise (preferred)</b>
+<pre><code>const fsp = require('node:fs/promises');
+const txt = await fsp.readFile(
+  'a.txt', 'utf8'
+);</code></pre></div>
+</div>
+
+<h3>Safe file write (atomic)</h3>
+<pre><code>// A crash during writeFile can leave a half-written file.
+// Write to a temp file, then rename. rename() is atomic on the same file system.
+const tmp = `${file}.${process.pid}.tmp`;
+await fsp.writeFile(tmp, data);
+await fsp.rename(tmp, file);</code></pre>
+
+<h3>Always close file handles</h3>
+<pre><code>const fh = await fsp.open('data.bin', 'r');
+try {
+  const { bytesRead } = await fh.read(buf, 0, 1024, 0);
+} finally {
+  await fh.close();        // leak → EMFILE later
+}
+// Node 24+: await using fh = await fsp.open(...)  (auto close)</code></pre>
+</div>
+
+<h2>http: the request lifecycle</h2>
+<div class="figure">
+<svg viewBox="0 0 700 250" role="img" aria-label="HTTP request lifecycle in Node">
+  <defs><marker id="a11" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
+  <g font-size="12">
+  <rect class="box" x="10" y="20" width="110" height="56" rx="8"/><text x="65" y="44" text-anchor="middle" font-weight="600">Client</text><text x="65" y="62" text-anchor="middle" class="t-muted">TCP connect</text>
+  <rect class="box-amber" x="150" y="20" width="120" height="56" rx="8"/><text x="210" y="44" text-anchor="middle" font-weight="600">libuv / OS</text><text x="210" y="62" text-anchor="middle" class="t-muted">socket readable</text>
+  <rect class="box-purple" x="300" y="20" width="120" height="56" rx="8"/><text x="360" y="44" text-anchor="middle" font-weight="600">llhttp parser</text><text x="360" y="62" text-anchor="middle" class="t-muted">headers parsed</text>
+  <rect class="box-accent" x="450" y="20" width="240" height="56" rx="8"/><text x="570" y="44" text-anchor="middle" font-weight="600">'request' event</text><text x="570" y="62" text-anchor="middle" class="t-muted" >handler(req: Readable, res: Writable)</text>
+  <rect class="box-blue" x="450" y="110" width="240" height="56" rx="8"/><text x="570" y="134" text-anchor="middle" font-weight="600">read body (stream)</text><text x="570" y="152" text-anchor="middle" class="t-muted">for await (chunk of req)</text>
+  <rect class="box-blue" x="150" y="110" width="270" height="56" rx="8"/><text x="285" y="134" text-anchor="middle" font-weight="600">res.writeHead / write / end</text><text x="285" y="152" text-anchor="middle" class="t-muted">response streams back</text>
+  <rect class="box" x="150" y="190" width="270" height="50" rx="8"/><text x="285" y="212" text-anchor="middle" font-weight="600">keep-alive: socket stays open</text><text x="285" y="230" text-anchor="middle" class="t-muted">until keepAliveTimeout (5 s)</text>
+  </g>
+  <path class="line" d="M120,48 L148,48" marker-end="url(#a11)"/><path class="line" d="M270,48 L298,48" marker-end="url(#a11)"/><path class="line" d="M420,48 L448,48" marker-end="url(#a11)"/>
+  <path class="line" d="M570,76 L570,108" marker-end="url(#a11)"/><path class="line" d="M450,138 L422,138" marker-end="url(#a11)"/><path class="line" d="M285,166 L285,188" marker-end="url(#a11)"/>
+  <path class="line-dash" d="M150,215 L65,215 L65,78" marker-end="url(#a11)"/><text x="72" y="160" font-size="11" class="t-muted">next request reuses socket</text>
+</svg>
+</div>
+
+<h2>The keep-alive 502 problem</h2>
+<div class="figure">
+<svg viewBox="0 0 700 200" role="img" aria-label="Load balancer timeout longer than Node keepAliveTimeout causes 502">
+  <text x="10" y="20" font-weight="600" font-size="13">Time →</text>
+  <text x="10" y="62" font-size="13">Load balancer</text>
+  <rect class="box-blue" x="130" y="45" width="560" height="26" rx="4"/><text x="410" y="63" text-anchor="middle" font-size="12">thinks the idle connection is valid for 60 s</text>
+  <text x="10" y="112" font-size="13">Node server</text>
+  <rect class="box-accent" x="130" y="95" width="70" height="26" rx="4"/><text x="165" y="113" text-anchor="middle" font-size="11">idle 5 s</text>
+  <rect class="box-red" x="200" y="95" width="490" height="26" rx="4"/><text x="445" y="113" text-anchor="middle" font-size="12">closed the socket after keepAliveTimeout</text>
+  <path class="line-red" d="M260,40 L260,170"/><text x="268" y="160" font-size="12" style="fill:var(--red)">LB sends a request on the dead socket → 502</text>
+  <text x="10" y="192" font-size="12" class="t-muted">Fix: server.keepAliveTimeout = 65_000; server.headersTimeout = 66_000; (larger than the LB idle timeout)</text>
+</svg>
+</div>
+
+<div class="full">
+<h2>A minimal production-grade server</h2>
+<pre><code>const http = require('node:http');
+
+const server = http.createServer(async (req, res) => {
+  if (req.method === 'POST' && req.url === '/echo') {
+    let size = 0; const chunks = [];
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > 1_000_000) { res.writeHead(413).end(); return req.destroy(); }
+      chunks.push(chunk);
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(Buffer.concat(chunks));
+  }
+  res.writeHead(404).end();
+});
+
+server.keepAliveTimeout = 65_000;   // > load balancer idle timeout
+server.headersTimeout = 66_000;     // > keepAliveTimeout
+server.requestTimeout = 30_000;
+server.listen(3000);
+
+process.on('SIGTERM', () => {
+  server.close(() => process.exit(0));
+  server.closeIdleConnections();
+  setTimeout(() => process.exit(1), 10_000).unref();
+});</code></pre>
+
+<div class="callout senior"><b>Senior insight</b><p><code>fs</code> relative paths use <code>process.cwd()</code>. The same code works in development and fails in production when the process starts from another folder (systemd, Docker <code>WORKDIR</code>). Build paths from the module location.</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  const CWD = "/home/app";
+  function normalize(p, keepTrailing = true) {
+    if (!p) return ".";
+    const abs = p.startsWith("/"), trail = p.endsWith("/");
+    const out = [];
+    p.split("/").forEach(s => {
+      if (!s || s === ".") return;
+      if (s === "..") { if (out.length && out[out.length - 1] !== "..") out.pop(); else if (!abs) out.push(".."); }
+      else out.push(s);
+    });
+    let r = (abs ? "/" : "") + out.join("/");
+    if (!r) r = abs ? "/" : ".";
+    if (keepTrailing && trail && r !== "/") r += "/";
+    return r;
+  }
+  const join = (...a) => { const s = a.filter(Boolean).join("/"); return s ? normalize(s) : "."; };
+  function resolve(...a) {
+    let r = "";
+    for (let i = a.length - 1; i >= -1; i--) {
+      const p = i >= 0 ? a[i] : CWD;
+      if (!p) continue;
+      r = p + "/" + r;
+      if (p.startsWith("/")) break;
+    }
+    return normalize(r, false);
+  }
+  function basename(p) { p = p.replace(/\/+$/, ""); return p.slice(p.lastIndexOf("/") + 1); }
+  function dirname(p) { p = p.replace(/\/+$/, ""); const i = p.lastIndexOf("/"); return i < 0 ? "." : i === 0 ? "/" : p.slice(0, i); }
+  function extname(p) { const b = basename(p); const i = b.lastIndexOf("."); return i <= 0 ? "" : b.slice(i); }
+  const $ = id => document.getElementById(id);
+  function upd() {
+    const segs = ["s1", "s2", "s3"].map(k => $(k).value);
+    const q = s => `'${s}'`;
+    const args = segs.filter(s => s !== "").map(q).join(", ");
+    const j = join(...segs), r = resolve(...segs);
+    const rows = [
+      [`path.join(${args})`, q(j)],
+      [`path.resolve(${args})`, q(r)],
+      [`path.normalize(${q(segs.filter(Boolean).join("/"))})`, q(normalize(segs.filter(Boolean).join("/")))],
+      [`path.dirname(${q(r)})`, q(dirname(r))],
+      [`path.basename(${q(r)})`, q(basename(r))],
+      [`path.extname(${q(r)})`, q(extname(r))],
+      [`path.isAbsolute(${q(j)})`, String(j.startsWith("/"))]
+    ];
+    $("pres").innerHTML = rows.map(([a, b]) => `<tr><td>${IP.esc(a)}</td><td>${IP.esc(b)}</td></tr>`).join("");
+  }
+  ["s1", "s2", "s3"].forEach(k => ($(k).oninput = upd));
+  document.querySelectorAll("[data-p]").forEach(b => (b.onclick = () => { const p = b.dataset.p.split("|"); ["s1", "s2", "s3"].forEach((k, i) => ($(k).value = p[i] || "")); upd(); }));
+  upd();
+})();
+</script>
+</body>
+</html>

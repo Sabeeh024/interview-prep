@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EventEmitter</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  .elog { font-family: var(--mono); font-size: 0.82rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.7rem; height: 190px; overflow-y: auto; }
+  .elog .crash { color: var(--red); font-weight: 700; }
+  .elog .sys { color: var(--muted); }
+  .lst { list-style: none; padding: 0; margin: 0.3rem 0; }
+  .lst li { display: flex; align-items: center; gap: 0.5rem; font-family: var(--mono); font-size: 0.82rem; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; margin: 3px 0; background: var(--surface-2); }
+  .lst li button { margin-left: auto; font-size: 0.75rem; padding: 0 0.5em; }
+</style>
+</head>
+<body data-root=".." data-topic="events">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>The observer pattern</h2>
+<div class="figure">
+<svg viewBox="0 0 700 200" role="img" aria-label="EventEmitter calls listeners synchronously in order">
+  <defs><marker id="a8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
+  <rect class="box-accent" x="10" y="70" width="170" height="60" rx="8"/><text x="95" y="96" text-anchor="middle" font-weight="600">emitter</text><text x="95" y="116" text-anchor="middle" font-size="12" class="t-mono">emit('order', data)</text>
+  <rect class="box" x="240" y="10" width="200" height="180" rx="8"/><text x="340" y="32" text-anchor="middle" font-weight="600">listeners['order']</text>
+  <rect class="box-blue" x="255" y="46" width="170" height="36" rx="6"/><text x="340" y="69" text-anchor="middle" font-size="13">1. saveToDb</text>
+  <rect class="box-blue" x="255" y="92" width="170" height="36" rx="6"/><text x="340" y="115" text-anchor="middle" font-size="13">2. sendEmail</text>
+  <rect class="box-blue" x="255" y="138" width="170" height="36" rx="6"/><text x="340" y="161" text-anchor="middle" font-size="13">3. updateMetrics</text>
+  <path class="line" d="M180,100 L253,64" marker-end="url(#a8)"/>
+  <path class="line" d="M180,100 L253,110" marker-end="url(#a8)"/>
+  <path class="line" d="M180,100 L253,156" marker-end="url(#a8)"/>
+  <text x="470" y="70" font-size="13">• Called <tspan font-weight="700">synchronously</tspan></text>
+  <text x="470" y="96" font-size="13">• In registration order</text>
+  <text x="470" y="122" font-size="13">• emit() returns after all run</text>
+  <text x="470" y="148" font-size="13">• Returns true if listeners exist</text>
+</svg>
+</div>
+
+<h2>Interactive: an emitter in your browser</h2>
+<div class="widget">
+  <div class="w-title">Add listeners, then emit</div>
+  <div class="grid-2">
+    <div>
+      <div class="btn-row">
+        <select id="ev"><option>data</option><option>error</option></select>
+        <input type="text" id="nm" value="logger" style="width:7em">
+      </div>
+      <div class="btn-row">
+        <button class="btn" data-a="on">on()</button>
+        <button class="btn" data-a="once">once()</button>
+        <button class="btn" data-a="prependListener">prependListener()</button>
+      </div>
+      <div class="small muted">Listeners</div>
+      <ul class="lst" id="lst"></ul>
+    </div>
+    <div>
+      <div class="btn-row">
+        <button class="btn primary" id="emit-data">emit('data', 42)</button>
+        <button class="btn" id="emit-err" style="border-color:var(--red);color:var(--red)">emit('error', err)</button>
+        <button class="btn" id="clr">Clear log</button>
+      </div>
+      <div class="elog" id="elog"></div>
+    </div>
+  </div>
+</div>
+
+<div class="full">
+<h2>Build a typed emitter class</h2>
+<pre><code>const { EventEmitter, once } = require('node:events');
+
+class OrderService extends EventEmitter {
+  constructor() {
+    super({ captureRejections: true }); // async listener errors → 'error'
+  }
+  async place(order) {
+    const saved = await db.insert(order);
+    this.emit('placed', saved);         // listeners run now, synchronously
+    return saved;
+  }
+}
+
+const svc = new OrderService();
+svc.on('placed', o => mailer.send(o.email));   // keep listeners fast
+svc.on('error', err => logger.error(err));     // always handle 'error'
+
+// Wait for one event as a promise
+const [order] = await once(svc, 'placed');</code></pre>
+
+<h2>Emit after the constructor returns</h2>
+<div class="grid-2">
+<div><b class="bad">Lost event</b>
+<pre><code>class Conn extends EventEmitter {
+  constructor() {
+    super();
+    this.emit('ready'); // nobody listens yet
+  }
+}
+new Conn().on('ready', go); // never runs</code></pre></div>
+<div><b class="ok">Correct</b>
+<pre><code>class Conn extends EventEmitter {
+  constructor() {
+    super();
+    process.nextTick(() => this.emit('ready'));
+  }
+}
+new Conn().on('ready', go); // runs</code></pre></div>
+</div>
+
+<h2>Remove listeners correctly (leak prevention)</h2>
+<pre><code>// BAD: a new listener per request, never removed → leak + warning
+app.get('/stream', (req, res) => {
+  bus.on('tick', data => res.write(data));
+});
+
+// GOOD: remove on close
+app.get('/stream', (req, res) => {
+  const onTick = data => res.write(data);
+  bus.on('tick', onTick);
+  req.on('close', () => bus.off('tick', onTick));
+});</code></pre>
+
+<div class="callout senior"><b>Senior insight</b><p>Most of Node is built on EventEmitter: <code>http.Server</code>, sockets, streams, <code>process</code>, child processes. When you understand "emit is sync" and "'error' throws if unhandled", you understand many production crashes.</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  // A tiny EventEmitter with Node semantics
+  class EE {
+    constructor() { this.l = {}; }
+    add(ev, fn, { once = false, prepend = false } = {}) { const a = (this.l[ev] ||= []); const e = { fn, once }; prepend ? a.unshift(e) : a.push(e); }
+    off(ev, e) { this.l[ev] = (this.l[ev] || []).filter(x => x !== e); }
+    emit(ev, ...args) {
+      const a = (this.l[ev] || []).slice();
+      if (ev === "error" && !a.length) { const err = args[0]; throw err instanceof Error ? err : new Error("Unhandled error. (" + err + ")"); }
+      a.forEach(e => { if (e.once) this.off(ev, e); e.fn(...args); });
+      return a.length > 0;
+    }
+  }
+  const ee = new EE();
+  const $ = id => document.getElementById(id);
+  const log = (t, c = "") => { $("elog").insertAdjacentHTML("beforeend", `<div class="${c}">${t}</div>`); $("elog").scrollTop = 1e9; };
+  function drawList() {
+    const items = [];
+    for (const ev in ee.l) ee.l[ev].forEach(e => items.push([ev, e]));
+    $("lst").innerHTML = items.length ? "" : '<li class="muted" style="background:none">none</li>';
+    items.forEach(([ev, e]) => {
+      const li = document.createElement("li");
+      li.innerHTML = `'${ev}' → ${IP.esc(e.fn.label)}${e.once ? " <i class='muted'>(once)</i>" : ""}<button class="btn">off</button>`;
+      li.querySelector("button").onclick = () => { ee.off(ev, e); log(`off('${ev}', ${IP.esc(e.fn.label)})`, "sys"); drawList(); };
+      $("lst").append(li);
+    });
+  }
+  document.querySelectorAll("[data-a]").forEach(b => b.onclick = () => {
+    const ev = $("ev").value, name = ($("nm").value || "fn").slice(0, 20);
+    const fn = (...a) => log(`  → ${IP.esc(name)}(${a.map(x => x instanceof Error ? "Error" : x).join(", ")}) runs`);
+    fn.label = name;
+    ee.add(ev, fn, { once: b.dataset.a === "once", prepend: b.dataset.a === "prependListener" });
+    log(`${b.dataset.a}('${ev}', ${IP.esc(name)})`, "sys");
+    drawList();
+  });
+  $("emit-data").onclick = () => {
+    log("console.log('before')"); log("before");
+    const r = ee.emit("data", 42);
+    log("console.log('after')"); log(`after  <span class="muted">(emit returned ${r})</span>`);
+    drawList();
+  };
+  $("emit-err").onclick = () => {
+    try { ee.emit("error", new Error("boom")); log("error was handled by a listener", "sys"); }
+    catch (e) { log("💥 Uncaught Error: boom — no 'error' listener. The Node process CRASHES.", "crash"); }
+    drawList();
+  };
+  $("clr").onclick = () => ($("elog").innerHTML = "");
+  ee.add("data", Object.assign((...a) => log(`  → logger(${a.join(", ")}) runs`), { label: "logger" }));
+  ee.add("data", Object.assign((...a) => log(`  → metrics(${a.join(", ")}) runs`), { label: "metrics" }));
+  drawList();
+  log("Two listeners exist. Press emit('data', 42). Notice: 'after' prints last → emit is synchronous.", "sys");
+})();
+</script>
+</body>
+</html>

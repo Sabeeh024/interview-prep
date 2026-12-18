@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Streams & Backpressure</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  .bp { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 0.8rem; align-items: center; text-align: center; }
+  .node { border: 2px solid var(--border); border-radius: 10px; padding: 0.6rem; background: var(--surface-2); }
+  .node b { display: block; }
+  .node .st { font-family: var(--mono); font-size: 0.8rem; }
+  .node.paused { border-color: var(--amber); background: var(--amber-soft); }
+  .node.active { border-color: var(--accent); }
+  .buf { position: relative; height: 120px; border: 2px solid var(--border); border-radius: 8px; background: var(--bg); overflow: hidden; }
+  .buf .fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--blue); opacity: .6; transition: height .08s linear; }
+  .buf .fill.over { background: var(--red); }
+  .buf .hwm { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--amber); }
+  .buf .hwm span { position: absolute; right: 4px; top: -18px; font-size: 0.7rem; color: var(--amber); font-weight: 600; }
+  .buf .lbl { position: absolute; top: 4px; left: 0; right: 0; font-family: var(--mono); font-size: 0.8rem; }
+  .sctl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.8rem; margin: 0.6rem 0; font-size: 0.85rem; }
+  @media (max-width: 700px) { .sctl, .bp { grid-template-columns: 1fr; } }
+  #mem { width: 100%; height: 90px; display: block; }
+</style>
+</head>
+<body data-root=".." data-topic="streams">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>The 4 stream types</h2>
+<div class="figure">
+<svg viewBox="0 0 700 200" role="img" aria-label="Readable, Transform, Writable pipeline and Duplex">
+  <defs><marker id="a9" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
+  <rect class="box-accent" x="10" y="20" width="170" height="70" rx="8"/><text x="95" y="46" text-anchor="middle" font-weight="600">Readable</text><text x="95" y="66" text-anchor="middle" font-size="12" class="t-muted">fs.createReadStream</text><text x="95" y="82" text-anchor="middle" font-size="12" class="t-muted">http req (server)</text>
+  <rect class="box-purple" x="265" y="20" width="170" height="70" rx="8"/><text x="350" y="46" text-anchor="middle" font-weight="600">Transform</text><text x="350" y="66" text-anchor="middle" font-size="12" class="t-muted">zlib.createGzip</text><text x="350" y="82" text-anchor="middle" font-size="12" class="t-muted">crypto.createCipheriv</text>
+  <rect class="box-blue" x="520" y="20" width="170" height="70" rx="8"/><text x="605" y="46" text-anchor="middle" font-weight="600">Writable</text><text x="605" y="66" text-anchor="middle" font-size="12" class="t-muted">fs.createWriteStream</text><text x="605" y="82" text-anchor="middle" font-size="12" class="t-muted">http res (server)</text>
+  <path class="line-accent" d="M180,45 L263,45" marker-end="url(#a9)"/><text x="221" y="38" text-anchor="middle" font-size="11">data</text>
+  <path class="line-accent" d="M435,45 L518,45" marker-end="url(#a9)"/><text x="476" y="38" text-anchor="middle" font-size="11">data</text>
+  <path class="line-red" d="M518,72 L437,72" marker-end="url(#a9)" stroke-dasharray="5 3"/><text x="476" y="86" text-anchor="middle" font-size="11" style="fill:var(--red)">slow down!</text>
+  <path class="line-red" d="M263,72 L182,72" marker-end="url(#a9)" stroke-dasharray="5 3"/><text x="221" y="86" text-anchor="middle" font-size="11" style="fill:var(--red)">slow down!</text>
+  <rect class="box-amber" x="200" y="120" width="300" height="70" rx="8"/>
+  <text x="350" y="144" text-anchor="middle" font-weight="600">Duplex (e.g. net.Socket)</text>
+  <text x="350" y="164" text-anchor="middle" font-size="12">write → goes to the network</text>
+  <text x="350" y="180" text-anchor="middle" font-size="12">read ← comes from the network (independent)</text>
+</svg>
+<div class="cap">Data flows right. Backpressure signals flow left. Transform = Duplex where output is computed from input.</div>
+</div>
+
+<h2>Interactive: backpressure simulator</h2>
+<div class="widget">
+  <div class="w-title">Fast producer, slow consumer</div>
+  <div class="sctl">
+    <label>Producer speed: <b id="o-ps">100</b> chunks/s<br><input type="range" id="ps" min="10" max="200" value="100"></label>
+    <label>Consumer speed: <b id="o-cs">30</b> chunks/s<br><input type="range" id="cs" min="5" max="200" value="30"></label>
+    <label>highWaterMark: <b id="o-hw">16</b> chunks<br><input type="range" id="hw" min="4" max="40" value="16"></label>
+  </div>
+  <div class="btn-row">
+    <label><input type="checkbox" id="respect" checked> Respect <code>write()</code> return value (wait for <code>'drain'</code>)</label>
+    <button class="btn primary" id="go">Start</button><button class="btn" id="rs">Reset</button>
+  </div>
+  <div class="bp">
+    <div class="node" id="prod"><b>Producer</b><span class="st" id="pst">idle</span><div class="small muted">written: <span id="pw">0</span></div></div>
+    <div><div class="small muted">Writable buffer (memory)</div><div class="buf" id="buf"><div class="fill" id="fill"></div><div class="hwm" id="hwm"><span>highWaterMark</span></div><div class="lbl" id="bl">0</div></div></div>
+    <div class="node active" id="cons"><b>Consumer</b><span class="st">disk / network</span><div class="small muted">processed: <span id="cw">0</span></div></div>
+  </div>
+  <div class="small muted" style="margin-top:0.6rem">Buffered chunks over time (memory)</div>
+  <svg id="mem" viewBox="0 0 600 90" preserveAspectRatio="none"><line x1="0" y1="89" x2="600" y2="89" class="line"/><polyline id="memline" fill="none" style="stroke:var(--blue);stroke-width:2"/><line id="memhwm" x1="0" x2="600" style="stroke:var(--amber);stroke-dasharray:4 3"/></svg>
+  <p class="small" id="bpmsg"></p>
+</div>
+
+<div class="full">
+<h2>Backpressure by hand</h2>
+<pre><code>function writeMany(writable, chunks, done) {
+  let i = 0;
+  function write() {
+    while (i < chunks.length) {
+      const ok = writable.write(chunks[i++]);
+      if (!ok) {                          // buffer is above highWaterMark
+        writable.once('drain', write);    // continue later
+        return;
+      }
+    }
+    writable.end(done);
+  }
+  write();
+}</code></pre>
+
+<h2>The modern way: pipeline + async iteration</h2>
+<pre><code>const { pipeline } = require('node:stream/promises');
+const fs = require('node:fs');
+const zlib = require('node:zlib');
+
+await pipeline(
+  fs.createReadStream('access.log'),
+  async function* (source) {             // a transform as an async generator
+    for await (const chunk of source) {
+      yield chunk.toString().toUpperCase();
+    }
+  },
+  zlib.createGzip(),
+  fs.createWriteStream('access.log.gz'),
+  { signal: AbortSignal.timeout(60_000) } // optional cancel
+);
+// pipeline: backpressure ✓  error from any stage ✓  destroys all streams ✓</code></pre>
+
+<h2>Implement your own streams</h2>
+<div class="grid-2">
+<div><pre><code>const { Readable } = require('node:stream');
+class Counter extends Readable {
+  constructor() { super(); this.n = 0; }
+  _read() {
+    this.n++;
+    if (this.n > 5) this.push(null);   // end
+    else this.push(String(this.n));    // false → stop for now
+  }
+}
+// or: Readable.from(['a', 'b', 'c'])</code></pre></div>
+<div><pre><code>const { Writable } = require('node:stream');
+const sink = new Writable({
+  highWaterMark: 4,           // chunks
+  objectMode: true,
+  write(obj, enc, cb) {
+    db.insert(obj)
+      .then(() => cb())       // ready for next
+      .catch(cb);             // error → 'error'
+  }
+});</code></pre></div>
+</div>
+
+<h2>Event cheat sheet</h2>
+<table>
+  <tr><th>Stream</th><th>Events</th></tr>
+  <tr><td>Readable</td><td><code>data</code>, <code>readable</code>, <code>end</code> (no more data), <code>error</code>, <code>close</code></td></tr>
+  <tr><td>Writable</td><td><code>drain</code> (can write again), <code>finish</code> (all data flushed after <code>end()</code>), <code>error</code>, <code>close</code></td></tr>
+</table>
+
+<div class="callout senior"><b>Senior insight</b><p>Backpressure must work <b>end to end</b>. One stage that ignores it (for example a <code>'data'</code> handler that pushes to an array, or an async handler that does not pause) breaks the chain, and memory grows. Use <code>pipeline()</code> or <code>for await</code> so that each stage waits.</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  ["ps", "cs", "hw"].forEach(k => $(k).oninput = () => { $("o-" + k).textContent = $(k).value; layout(); });
+  let buf = 0, written = 0, done = 0, paused = false, hist = [], timer = null, pAcc = 0, cAcc = 0, peak = 0;
+  const MAXV = 120; // chart scale
+  function layout() {
+    const hw = +$("hw").value;
+    $("hwm").style.bottom = Math.min(100, (hw / 60) * 100) + "%";
+    $("memhwm").setAttribute("y1", 89 - (hw / MAXV) * 89); $("memhwm").setAttribute("y2", 89 - (hw / MAXV) * 89);
+  }
+  function draw() {
+    const hw = +$("hw").value;
+    $("fill").style.height = Math.min(100, (buf / 60) * 100) + "%";
+    $("fill").classList.toggle("over", buf > hw * 1.5);
+    $("bl").textContent = Math.round(buf) + " chunks";
+    $("pw").textContent = written; $("cw").textContent = done;
+    $("pst").textContent = paused ? "paused — waiting for 'drain'" : timer ? "writing…" : "idle";
+    $("prod").classList.toggle("paused", paused);
+    $("memline").setAttribute("points", hist.map((v, i) => `${i * 3},${89 - Math.min(1, v / MAXV) * 89}`).join(" "));
+    const respect = $("respect").checked;
+    $("bpmsg").innerHTML = !timer && !written ? "Press <b>Start</b>. Then switch the checkbox off and compare."
+      : respect ? `<span class="ok">Memory stays near highWaterMark</span> (peak ${Math.round(peak)} chunks). The producer pauses when <code>write()</code> returns false.`
+      : `<span class="bad">Memory grows without limit</span> (peak ${Math.round(peak)} chunks). In a real server this ends in "JavaScript heap out of memory".`;
+  }
+  function tick() {
+    const dt = 0.05, ps = +$("ps").value, cs = +$("cs").value, hw = +$("hw").value, respect = $("respect").checked;
+    cAcc += cs * dt;
+    while (cAcc >= 1 && buf >= 1) { buf--; done++; cAcc--; }
+    if (buf < 1) cAcc = Math.min(cAcc, 1);
+    if (paused && buf === 0) paused = false;          // 'drain'
+    if (!paused) {
+      pAcc += ps * dt;
+      while (pAcc >= 1) {
+        buf++; written++; pAcc--;
+        if (respect && buf >= hw) { paused = true; pAcc = 0; break; }  // write() returned false
+      }
+    }
+    if (!respect) paused = false;
+    peak = Math.max(peak, buf);
+    hist.push(buf); if (hist.length > 200) hist.shift();
+    draw();
+  }
+  $("go").onclick = () => {
+    if (timer) { clearInterval(timer); timer = null; $("go").textContent = "Start"; draw(); return; }
+    timer = setInterval(tick, 50); $("go").textContent = "Pause";
+  };
+  $("rs").onclick = () => { clearInterval(timer); timer = null; $("go").textContent = "Start"; buf = written = done = pAcc = cAcc = peak = 0; paused = false; hist = []; draw(); };
+  $("respect").onchange = () => { paused = false; peak = buf; };
+  layout(); draw();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interview Prep</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/registry.js"></script>
+<script src="nodejs/data-core.js"></script>
+<script src="nodejs/data-intermediate.js"></script>
+<script src="nodejs/data-advanced.js"></script>
+<script src="assets/app.js"></script>
+</head>
+<body data-root=".">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<div class="hero">
+  <h1>Interview Prep</h1>
+  <p>Learn each concept fast. Revise it faster. Every topic has a TL;DR, a diagram, an interactive part, interview Q&amp;A, gotchas and a revision card.</p>
+</div>
+
+<div class="card">
+  <b>How to use this site</b>
+  <ol class="small" style="margin-bottom:0">
+    <li><b>First pass:</b> read a topic top to bottom. Use the interactive parts. Click <i>✓ Learned</i> or <i>↻ Revise again</i>.</li>
+    <li><b>Revision:</b> press <kbd>r</kbd> (Revision mode). Long text disappears. Only TL;DR, diagrams, Q&amp;A and revision cards stay.</li>
+    <li><b>Self-test:</b> use <a href="flashcards.html">Flashcards</a>. Filter to "Revise again" topics.</li>
+    <li><b>Night before:</b> read the <a href="cheatsheet.html">Cheat sheet</a> (it prints well).</li>
+    <li>Press <kbd>/</kbd> to search any topic or question.</li>
+  </ol>
+</div>
+
+<div id="subjects"></div>
+
+</div></main></div>
+<script>
+document.addEventListener("ip:ready", () => {
+  const prog = IP.getProgress();
+  const box = document.getElementById("subjects");
+  box.innerHTML = IP.subjects.map(s => {
+    const topics = IP.allTopics().filter(t => t.subject.id === s.id);
+    const learned = topics.filter(t => prog[t.id] === "learned").length;
+    const revise = topics.filter(t => prog[t.id] === "revise").length;
+    return `<h2 id="${IP.anchor(s.id)}">${IP.esc(s.title)}</h2>
+      <p class="small muted">${learned} learned · ${revise} to revise · ${topics.length - learned - revise} not started</p>
+      <div class="bar" style="max-width:420px"><i style="width:${(learned / topics.length) * 100}%"></i></div>
+      ${s.sections.map(sec => `<h3 id="${IP.anchor(s.id, sec.title)}">${IP.esc(sec.title)}</h3><div class="topic-grid">${sec.topics.map(t => {
+        const n = topics.find(x => x.id === t.id).n;
+        return `<a class="topic-card" href="${s.folder}/${t.file}"><span class="dot ${prog[t.id] || ""}"></span><span class="n">${String(n).padStart(2, "0")} · ${t.freq === "high" ? "🔥 high frequency" : "medium frequency"}</span><b>${IP.esc(t.title)}</b><p>${IP.esc(t.desc)}</p></a>`;
+      }).join("")}</div>`).join("")}`;
+  }).join("") + `<h2>Coming next</h2><p class="small muted">Add a subject (React, System Design, SQL…) by adding it to <code>assets/registry.js</code> and creating its folder and data file.</p>`;
+  // The headings are made by JS, so the browser cannot jump to the #anchor on load. Do it now.
+  if (location.hash) { const t = document.getElementById(location.hash.slice(1)); if (t) t.scrollIntoView(); }
+});
+</script>
+</body>
+</html>

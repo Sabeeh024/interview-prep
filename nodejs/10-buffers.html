@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buffers</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  .bytes { display: flex; flex-wrap: wrap; gap: 4px; margin: 0.5rem 0; }
+  .byte { font-family: var(--mono); font-size: 0.8rem; border-radius: 5px; padding: 3px 5px; text-align: center; min-width: 2.6em; border: 1px solid var(--border); }
+  .byte small { display: block; font-size: 0.65rem; color: var(--muted); }
+  .g0 { background: var(--accent-soft); } .g1 { background: var(--blue-soft); } .g2 { background: var(--amber-soft); } .g3 { background: var(--purple-soft); }
+  .stat { display: flex; gap: 1.5rem; flex-wrap: wrap; font-size: 0.9rem; }
+  .stat b { font-family: var(--mono); }
+  .split-row { display: grid; grid-template-columns: 9em 1fr; gap: 0.5rem; font-family: var(--mono); font-size: 0.85rem; margin: 3px 0; }
+</style>
+</head>
+<body data-root=".." data-topic="buffers">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>Where Buffer memory lives</h2>
+<div class="figure">
+<svg viewBox="0 0 700 210" role="img" aria-label="Buffer object on V8 heap points to external memory">
+  <defs><marker id="a10" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
+  <rect class="box-purple" x="10" y="10" width="280" height="190" rx="10"/><text x="150" y="34" text-anchor="middle" font-weight="600">V8 heap (GC managed)</text>
+  <rect class="box" x="40" y="55" width="220" height="44" rx="6"/><text x="150" y="82" text-anchor="middle" font-size="13" class="t-mono">buf  (Buffer object)</text>
+  <rect class="box" x="40" y="130" width="220" height="44" rx="6"/><text x="150" y="157" text-anchor="middle" font-size="13" class="t-mono">part = buf.subarray(2, 5)</text>
+  <rect class="box-amber" x="390" y="10" width="300" height="190" rx="10"/><text x="540" y="34" text-anchor="middle" font-weight="600">External memory (outside heap)</text>
+  <g font-size="13" class="t-mono">
+    <rect class="box" x="410" y="70" width="36" height="36"/><text x="428" y="93" text-anchor="middle">68</text>
+    <rect class="box" x="446" y="70" width="36" height="36"/><text x="464" y="93" text-anchor="middle">65</text>
+    <rect class="box-accent" x="482" y="70" width="36" height="36"/><text x="500" y="93" text-anchor="middle">6c</text>
+    <rect class="box-accent" x="518" y="70" width="36" height="36"/><text x="536" y="93" text-anchor="middle">6c</text>
+    <rect class="box-accent" x="554" y="70" width="36" height="36"/><text x="572" y="93" text-anchor="middle">6f</text>
+    <rect class="box" x="590" y="70" width="36" height="36"/><text x="608" y="93" text-anchor="middle">21</text>
+  </g>
+  <text x="518" y="130" text-anchor="middle" font-size="12" class="t-muted">same bytes, shared</text>
+  <path class="line" d="M260,77 L408,85" marker-end="url(#a10)"/>
+  <path class="line-accent" d="M260,152 L500,108" marker-end="url(#a10)"/>
+  <text x="540" y="170" text-anchor="middle" font-size="12">process.memoryUsage().external</text>
+  <text x="540" y="188" text-anchor="middle" font-size="12">and .arrayBuffers count this</text>
+</svg>
+<div class="cap">A subarray is a view. A change through <code>part</code> also changes <code>buf</code>.</div>
+</div>
+
+<h2>Interactive: byte inspector</h2>
+<div class="widget">
+  <div class="w-title">Type text and see the bytes</div>
+  <div class="btn-row">
+    <input type="text" id="txt" value="Hi é 😀" style="flex:1;min-width:12em">
+    <select id="enc"><option>utf8</option><option>utf16le</option><option>latin1</option></select>
+  </div>
+  <div class="stat">
+    <span>str.length (UTF-16 units): <b id="s-len"></b></span>
+    <span>Buffer.byteLength: <b id="b-len"></b></span>
+  </div>
+  <div class="bytes" id="bytes"></div>
+  <div class="small">base64: <code id="b64"></code></div>
+  <div class="small">hex: <code id="hex"></code></div>
+  <p class="small muted">Colors group the bytes of each character.</p>
+</div>
+
+<div class="widget">
+  <div class="w-title">Why you need StringDecoder: split a UTF-8 character</div>
+  <p class="small">The text <code>"€uro"</code> is 6 bytes. <code>€</code> = 3 bytes (<code>e2 82 ac</code>). Move the split point to cut the stream into 2 chunks.</p>
+  <label class="small">Split after byte <b id="o-sp">2</b><br><input type="range" id="sp" min="1" max="5" value="2"></label>
+  <div class="split-row"><span>chunk1, chunk2</span><span id="chunks"></span></div>
+  <div class="split-row"><span class="bad">toString() each</span><span id="naive"></span></div>
+  <div class="split-row"><span class="ok">StringDecoder</span><span id="dec"></span></div>
+</div>
+
+<div class="full">
+<h2>Common operations</h2>
+<pre><code>const a = Buffer.from('hello', 'utf8');      // from string
+const b = Buffer.alloc(10);                   // 10 zero bytes (safe)
+const c = Buffer.allocUnsafe(10);             // fast, contains old memory!
+const d = Buffer.concat([a, b]);              // new buffer, copies
+a.toString('base64');                         // 'aGVsbG8='
+Buffer.from('aGVsbG8=', 'base64').toString(); // 'hello'
+a.readUInt32BE(0); b.writeInt16LE(-2, 0);     // binary protocols
+a.equals(Buffer.from('hello'));               // true
+crypto.timingSafeEqual(tokenA, tokenB);       // constant-time compare</code></pre>
+
+<h2>Keep a small part of a big buffer</h2>
+<pre><code>const big = await fs.promises.readFile('100mb.bin');
+const header = big.subarray(0, 16);          // view: keeps 100 MB alive!
+cache.set(id, Buffer.from(header));          // copy: only 16 bytes stay</code></pre>
+
+<div class="callout senior"><b>Senior insight</b><p>A container can be OOM-killed while <code>heapUsed</code> looks fine. Buffers live outside the heap, so <code>--max-old-space-size</code> does not limit them. Watch <code>rss</code> and <code>external</code> too. Large in-memory uploads are a common cause. Stream them instead.</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  function encode(str, enc) {
+    // returns [{bytes:[...], ch}]
+    const out = [];
+    for (const ch of str) {
+      let bytes;
+      if (enc === "utf8") bytes = [...new TextEncoder().encode(ch)];
+      else if (enc === "utf16le") { bytes = []; for (let i = 0; i < ch.length; i++) { const u = ch.charCodeAt(i); bytes.push(u & 0xff, u >> 8); } }
+      else { bytes = []; for (let i = 0; i < ch.length; i++) bytes.push(ch.charCodeAt(i) & 0xff); }
+      out.push({ bytes, ch });
+    }
+    return out;
+  }
+  const hex = n => n.toString(16).padStart(2, "0");
+  function b64(bytes) { let s = ""; bytes.forEach(b => (s += String.fromCharCode(b))); return btoa(s); }
+  function upd() {
+    const str = $("txt").value, enc = $("enc").value;
+    const groups = encode(str, enc);
+    const all = groups.flatMap(g => g.bytes);
+    $("s-len").textContent = str.length;
+    $("b-len").textContent = all.length;
+    $("bytes").innerHTML = groups.map((g, i) => g.bytes.map(b => `<span class="byte g${i % 4}">${hex(b)}<small>${g.ch === " " ? "␠" : IP.esc(g.ch)}</small></span>`).join("")).join("");
+    $("b64").textContent = b64(all) || "(empty)";
+    $("hex").textContent = all.map(hex).join("") || "(empty)";
+  }
+  $("txt").oninput = upd; $("enc").onchange = upd; upd();
+
+  const bytes = [...new TextEncoder().encode("€uro")];
+  function split() {
+    const k = +$("sp").value; $("o-sp").textContent = k;
+    const c1 = bytes.slice(0, k), c2 = bytes.slice(k);
+    $("chunks").textContent = `[${c1.map(hex).join(" ")}]  [${c2.map(hex).join(" ")}]`;
+    const td = new TextDecoder();
+    $("naive").textContent = JSON.stringify(td.decode(new Uint8Array(c1)) + td.decode(new Uint8Array(c2)));
+    const sd = new TextDecoder();
+    $("dec").textContent = JSON.stringify(sd.decode(new Uint8Array(c1), { stream: true }) + sd.decode(new Uint8Array(c2)));
+  }
+  $("sp").oninput = split; split();
+})();
+</script>
+</body>
+</html>

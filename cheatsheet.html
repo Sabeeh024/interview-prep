@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cheat sheet · Interview Prep</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/registry.js"></script>
+<script src="nodejs/data-core.js"></script>
+<script src="nodejs/data-intermediate.js"></script>
+<script src="nodejs/data-advanced.js"></script>
+<script src="assets/app.js"></script>
+<style>
+  .cs-grid { columns: 2 380px; column-gap: 1rem; }
+  .cs-grid .revision-card { break-inside: avoid; margin: 0 0 1rem; }
+  .revision-card h3 a { color: inherit; }
+  .cs-tldr { font-size: 0.85rem; color: var(--muted); margin-bottom: 0.4rem; }
+  .cs-tldr p { margin: 0.1em 0; }
+  @media print { .cs-grid { columns: 2; } .cs-tldr { display: none; } }
+</style>
+</head>
+<body data-root=".">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content" style="max-width:1100px">
+
+<h1>📄 Cheat sheet</h1>
+<div class="btn-row no-print">
+  <select id="cs-subj"></select>
+  <label class="small"><input type="checkbox" id="cs-tldr" checked> Show TL;DR</label>
+  <label class="small"><input type="checkbox" id="cs-rev"> Only "Revise again" topics</label>
+  <button class="btn primary" onclick="window.print()">Print / Save as PDF</button>
+</div>
+<div id="cs"></div>
+
+</div></main></div>
+<script>
+document.addEventListener("ip:ready", () => {
+  const $ = id => document.getElementById(id);
+  $("cs-subj").innerHTML = IP.subjects.map(s => `<option value="${s.id}">${IP.esc(s.title)}</option>`).join("");
+  function draw() {
+    const prog = IP.getProgress(), sid = $("cs-subj").value, onlyRev = $("cs-rev").checked, tl = $("cs-tldr").checked;
+    const s = IP.subjects.find(x => x.id === sid);
+    const topics = IP.allTopics().filter(t => t.subject.id === sid && (!onlyRev || prog[t.id] === "revise"));
+    $("cs").innerHTML = s.sections.map(sec => {
+      const ts = topics.filter(t => t.section === sec.title);
+      if (!ts.length) return "";
+      return `<h2>${IP.esc(sec.title)}</h2><div class="cs-grid">${ts.map(t => {
+        const d = IP.data[t.id] || {};
+        return `<div class="revision-card"><h3><a href="${s.folder}/${t.file}">${String(t.n).padStart(2, "0")}. ${IP.esc(t.title)}</a></h3>
+          ${tl && d.tldr ? `<div class="cs-tldr">${d.tldr}</div>` : ""}
+          <ul>${(d.revision || []).map(r => `<li>${r}</li>`).join("")}</ul></div>`;
+      }).join("")}</div>`;
+    }).join("") || '<p class="muted">No topics match.</p>';
+  }
+  ["cs-subj", "cs-tldr", "cs-rev"].forEach(k => ($(k).onchange = draw));
+  draw();
+});
+</script>
+</body>
+</html>

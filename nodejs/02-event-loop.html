@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Event Loop</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  .sim { display: grid; grid-template-columns: 1.1fr 1fr; gap: 1rem; }
+  @media (max-width: 800px) { .sim { grid-template-columns: 1fr; } }
+  .sim-code { background: var(--code-bg); color: var(--code-text); border-radius: 8px; padding: 0.6rem 0; font-family: var(--mono); font-size: 0.82rem; overflow-x: auto; }
+  .sim-code .ln { display: flex; padding: 0 0.8rem; white-space: pre; border-left: 3px solid transparent; }
+  .sim-code .ln i { color: #6b6f76; width: 1.8em; font-style: normal; flex-shrink: 0; }
+  .sim-code .ln.cur { background: rgba(108, 192, 112, .18); border-left-color: #6cc070; }
+  .phases { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 0.6rem; }
+  .phases span { font-size: 0.75rem; padding: 0.2em 0.5em; border-radius: 6px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
+  .phases span.on { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  .phases span.micro.on { background: var(--purple); border-color: var(--purple); }
+  .qrow { display: grid; grid-template-columns: 8.5em 1fr; align-items: center; gap: 0.4rem; margin: 3px 0; font-size: 0.8rem; }
+  .qrow > b { font-weight: 600; color: var(--muted); }
+  .qrow > div { min-height: 1.9em; background: var(--bg); border: 1px dashed var(--border); border-radius: 6px; padding: 2px 4px; }
+  .sim-out { font-family: var(--mono); font-size: 0.85rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.6rem; min-height: 2.2em; }
+  .sim-note { font-size: 0.9rem; background: var(--blue-soft); border-radius: 8px; padding: 0.5rem 0.8rem; margin-top: 0.6rem; min-height: 3.2em; }
+  .stepcount { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); }
+</style>
+</head>
+<body data-root=".." data-topic="event-loop">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>The loop at a glance</h2>
+<div class="figure">
+<svg viewBox="0 0 700 420" role="img" aria-label="The six phases of the Node.js event loop">
+  <ellipse cx="350" cy="210" rx="230" ry="140" class="line-dash"/>
+  <g style="fill:var(--muted)">
+    <path d="M-7,-6 L7,0 L-7,6 Z" transform="translate(465,88.8) rotate(19.4)"/>
+    <path d="M-7,-6 L7,0 L-7,6 Z" transform="translate(580,210) rotate(90)"/>
+    <path d="M-7,-6 L7,0 L-7,6 Z" transform="translate(465,331.2) rotate(160.6)"/>
+    <path d="M-7,-6 L7,0 L-7,6 Z" transform="translate(235,331.2) rotate(199.4)"/>
+    <path d="M-7,-6 L7,0 L-7,6 Z" transform="translate(120,210) rotate(270)"/>
+    <path d="M-7,-6 L7,0 L-7,6 Z" transform="translate(235,88.8) rotate(340.6)"/>
+  </g>
+  <rect class="box-amber" x="265" y="45" width="170" height="50" rx="8"/><text x="350" y="66" text-anchor="middle" font-weight="600">① timers</text><text x="350" y="84" text-anchor="middle" font-size="11" class="t-muted">setTimeout · setInterval</text>
+  <rect class="box" x="464" y="115" width="170" height="50" rx="8"/><text x="549" y="136" text-anchor="middle" font-weight="600">② pending callbacks</text><text x="549" y="154" text-anchor="middle" font-size="11" class="t-muted">deferred system I/O errors</text>
+  <rect class="box" x="464" y="255" width="170" height="50" rx="8"/><text x="549" y="276" text-anchor="middle" font-weight="600">③ idle, prepare</text><text x="549" y="294" text-anchor="middle" font-size="11" class="t-muted">internal only</text>
+  <rect class="box-accent" x="265" y="325" width="170" height="50" rx="8"/><text x="350" y="346" text-anchor="middle" font-weight="600">④ poll</text><text x="350" y="364" text-anchor="middle" font-size="11" class="t-muted">I/O callbacks · waits here</text>
+  <rect class="box-blue" x="66" y="255" width="170" height="50" rx="8"/><text x="151" y="276" text-anchor="middle" font-weight="600">⑤ check</text><text x="151" y="294" text-anchor="middle" font-size="11" class="t-muted">setImmediate</text>
+  <rect class="box" x="66" y="115" width="170" height="50" rx="8"/><text x="151" y="136" text-anchor="middle" font-weight="600">⑥ close callbacks</text><text x="151" y="154" text-anchor="middle" font-size="11" class="t-muted">socket.on('close')</text>
+  <rect class="box-purple" x="215" y="178" width="270" height="66" rx="10"/>
+  <text x="350" y="200" text-anchor="middle" font-size="13" font-weight="600">After EVERY callback:</text>
+  <text x="350" y="218" text-anchor="middle" font-size="12">1. drain process.nextTick queue</text>
+  <text x="350" y="234" text-anchor="middle" font-size="12">2. drain Promise microtask queue</text>
+  <text x="10" y="22" font-size="12" class="t-muted">Start: run main script → nextTick → microtasks → enter loop</text>
+  <text x="690" y="410" font-size="12" class="t-muted" text-anchor="end">Exit when no ref'd handles / requests remain</text>
+</svg>
+<div class="cap">One turn of the loop = one pass through phases ① to ⑥. Each phase has a FIFO queue of callbacks.</div>
+</div>
+
+<div class="full">
+<h2>How each phase works</h2>
+<table>
+  <tr><th>Phase</th><th>What it does</th><th>Key detail</th></tr>
+  <tr><td>① timers</td><td>Runs callbacks of timers whose time has passed.</td><td>A timer gives a <b>minimum</b> delay. The poll phase can make it late.</td></tr>
+  <tr><td>② pending</td><td>Runs some I/O callbacks from the last turn.</td><td>Example: <code>ECONNREFUSED</code> on some systems.</td></tr>
+  <tr><td>③ idle, prepare</td><td>Internal libuv work.</td><td>You cannot use it directly.</td></tr>
+  <tr><td>④ poll</td><td>Gets new I/O events. Runs their callbacks.</td><td>The loop <b>blocks here</b> when it has nothing else to do.</td></tr>
+  <tr><td>⑤ check</td><td>Runs <code>setImmediate</code> callbacks.</td><td>Always directly after poll.</td></tr>
+  <tr><td>⑥ close</td><td>Runs <code>'close'</code> callbacks.</td><td>Example: <code>socket.destroy()</code>.</td></tr>
+</table>
+
+<h3>The poll phase decision</h3>
+<div class="figure">
+<svg viewBox="0 0 700 200" role="img" aria-label="Poll phase decision">
+  <defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
+  <rect class="box-accent" x="10" y="75" width="130" height="50" rx="8"/><text x="75" y="105" text-anchor="middle" font-weight="600">Enter poll</text>
+  <rect class="box" x="180" y="10" width="220" height="44" rx="8"/><text x="290" y="37" text-anchor="middle" font-size="13">I/O queue has callbacks?</text>
+  <rect class="box" x="180" y="78" width="220" height="44" rx="8"/><text x="290" y="105" text-anchor="middle" font-size="13">setImmediate pending?</text>
+  <rect class="box" x="180" y="146" width="220" height="44" rx="8"/><text x="290" y="173" text-anchor="middle" font-size="13">Otherwise</text>
+  <rect class="box-blue" x="440" y="10" width="250" height="44" rx="8"/><text x="565" y="37" text-anchor="middle" font-size="13">Run them (up to a limit)</text>
+  <rect class="box-blue" x="440" y="78" width="250" height="44" rx="8"/><text x="565" y="105" text-anchor="middle" font-size="13">Do not wait → go to check</text>
+  <rect class="box-blue" x="440" y="146" width="250" height="44" rx="8"/><text x="565" y="168" text-anchor="middle" font-size="13">Wait for I/O, but only until</text><text x="565" y="184" text-anchor="middle" font-size="13">the nearest timer expires</text>
+  <path class="line" d="M140,100 L160,100 L160,32 L178,32" marker-end="url(#a2)"/>
+  <path class="line" d="M160,100 L178,100" marker-end="url(#a2)"/>
+  <path class="line" d="M160,100 L160,168 L178,168" marker-end="url(#a2)"/>
+  <path class="line" d="M400,32 L438,32" marker-end="url(#a2)"/>
+  <path class="line" d="M400,100 L438,100" marker-end="url(#a2)"/>
+  <path class="line" d="M400,168 L438,168" marker-end="url(#a2)"/>
+</svg>
+</div>
+</div>
+
+<h2>Interactive: step through the event loop</h2>
+<div class="widget">
+  <div class="w-title">Event loop simulator</div>
+  <div class="btn-row">
+    <select id="sc"></select>
+    <button class="btn" id="b-prev">◀ Back</button>
+    <button class="btn primary" id="b-next">Step ▶</button>
+    <button class="btn" id="b-play">Auto ▶▶</button>
+    <button class="btn" id="b-reset">Reset</button>
+    <span class="stepcount" id="cnt"></span>
+  </div>
+  <div class="sim">
+    <div>
+      <div class="sim-code" id="code"></div>
+      <div class="sim-note" id="note"></div>
+    </div>
+    <div>
+      <div class="phases" id="phases"></div>
+      <div class="qrow"><b>Call stack</b><div id="q-stack"></div></div>
+      <div class="qrow"><b>nextTick queue</b><div id="q-tick"></div></div>
+      <div class="qrow"><b>Microtask queue</b><div id="q-micro"></div></div>
+      <div class="qrow"><b>Timers</b><div id="q-timers"></div></div>
+      <div class="qrow"><b>Pending I/O</b><div id="q-io"></div></div>
+      <div class="qrow"><b>Check (immediate)</b><div id="q-check"></div></div>
+      <div style="margin-top:0.6rem" class="small muted">Console output</div>
+      <div class="sim-out" id="out"></div>
+    </div>
+  </div>
+</div>
+
+<div class="full">
+<h2>Microtasks between callbacks (Node 11+)</h2>
+<pre><code>setTimeout(() => { console.log('t1'); Promise.resolve().then(() => console.log('p1')); }, 0);
+setTimeout(() => { console.log('t2'); Promise.resolve().then(() => console.log('p2')); }, 0);</code></pre>
+<pre class="out">Node 11+ : t1, p1, t2, p2   (same as browsers)
+Node ≤10 : t1, t2, p1, p2   (old: microtasks after the whole phase)</pre>
+
+<h2>Starvation: nextTick vs setImmediate</h2>
+<div class="grid-2">
+<div>
+<pre><code>// BAD: I/O never runs
+function spin() {
+  process.nextTick(spin);
+}
+spin();</code></pre>
+</div>
+<div>
+<pre><code>// OK: I/O runs between calls
+function spin() {
+  setImmediate(spin);
+}
+spin();</code></pre>
+</div>
+</div>
+<p>The nextTick queue must be empty before the loop continues. The check queue only runs callbacks that were in it when the phase started. New immediates wait for the next turn.</p>
+
+<div class="callout senior"><b>Senior insight: names are confusing</b>
+<p><code>process.nextTick</code> runs <b>immediately</b> (before the loop continues). <code>setImmediate</code> runs on the <b>next</b> loop turn. The Node docs agree that the names are swapped. They cannot change them because of backward compatibility.</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  /* Each step changes the state. Fields:
+     l: current line (1-based) · ph: phase · st: call stack · add: [[queue, label]] · rm: queue to shift · out: console line · n: note */
+  const SC = [
+    {
+      name: "1. Basic order (CommonJS)",
+      code: [
+        "console.log('start');",
+        "setTimeout(() => console.log('timeout'), 0);",
+        "setImmediate(() => console.log('immediate'));",
+        "Promise.resolve().then(() => console.log('promise'));",
+        "process.nextTick(() => console.log('tick'));",
+        "console.log('end');"
+      ],
+      steps: [
+        { l: 1, ph: "main", st: ["main()", "console.log"], out: "start", n: "Node runs the main script synchronously. It prints <b>start</b>." },
+        { l: 2, st: ["main()", "setTimeout"], add: [["timers", "timeout cb (≥1ms)"]], n: "<code>setTimeout</code> registers a timer. The callback waits in the timers queue." },
+        { l: 3, st: ["main()", "setImmediate"], add: [["check", "immediate cb"]], n: "<code>setImmediate</code> puts the callback in the check queue." },
+        { l: 4, st: ["main()", "Promise.then"], add: [["micro", "promise cb"]], n: "The promise is already resolved. Its <code>.then</code> callback goes to the microtask queue." },
+        { l: 5, st: ["main()", "nextTick"], add: [["tick", "tick cb"]], n: "<code>process.nextTick</code> puts the callback in the nextTick queue." },
+        { l: 6, st: ["main()", "console.log"], out: "end", n: "Prints <b>end</b>. The synchronous code is complete." },
+        { l: 0, st: [], ph: "micro", n: "The call stack is empty. Before the loop starts, Node drains the <b>nextTick queue first</b>." },
+        { l: 5, st: ["tick cb"], rm: "tick", out: "tick", n: "Runs the nextTick callback. Prints <b>tick</b>." },
+        { l: 4, st: ["promise cb"], rm: "micro", out: "promise", n: "Next, Node drains the Promise microtask queue. Prints <b>promise</b>." },
+        { l: 0, st: [], ph: "timers", n: "Node enters the event loop. Phase: <b>timers</b>. We assume 1 ms has passed. (In the main module this is a race: the immediate can run first.)" },
+        { l: 2, st: ["timeout cb"], rm: "timers", out: "timeout", n: "Runs the timer callback. Prints <b>timeout</b>. Then Node checks nextTick and microtasks (both empty)." },
+        { l: 0, st: [], ph: "poll", n: "Phase: <b>poll</b>. No I/O is pending. An immediate is waiting, so poll does not wait." },
+        { l: 3, st: ["immediate cb"], ph: "check", rm: "check", out: "immediate", n: "Phase: <b>check</b>. Runs the immediate. Prints <b>immediate</b>." },
+        { l: 0, st: [], ph: "close", n: "No handles or requests remain. The loop ends and the process exits." }
+      ]
+    },
+    {
+      name: "2. Inside an I/O callback",
+      code: [
+        "const fs = require('fs');",
+        "fs.readFile(__filename, () => {",
+        "  setTimeout(() => console.log('timeout'), 0);",
+        "  setImmediate(() => console.log('immediate'));",
+        "  process.nextTick(() => console.log('tick'));",
+        "});",
+        "console.log('sync done');"
+      ],
+      steps: [
+        { l: 1, ph: "main", st: ["main()"], n: "Load the <code>fs</code> module." },
+        { l: 2, st: ["main()", "fs.readFile"], add: [["io", "readFile (thread pool)"]], n: "<code>fs.readFile</code> gives the read to the <b>thread pool</b>. The JS thread does not wait." },
+        { l: 7, st: ["main()", "console.log"], out: "sync done", n: "Prints <b>sync done</b>. Sync code is complete. nextTick and microtask queues are empty." },
+        { l: 0, st: [], ph: "timers", n: "Phase: <b>timers</b>. No timers. Continue." },
+        { l: 0, st: [], ph: "poll", n: "Phase: <b>poll</b>. Nothing is ready yet. The loop <b>waits</b> here for the file read." },
+        { l: 2, st: ["readFile cb"], rm: "io", n: "The read is complete. The poll phase runs the readFile callback." },
+        { l: 3, st: ["readFile cb", "setTimeout"], add: [["timers", "timeout cb"]], n: "Registers a timer." },
+        { l: 4, st: ["readFile cb", "setImmediate"], add: [["check", "immediate cb"]], n: "Registers an immediate." },
+        { l: 5, st: ["readFile cb", "nextTick"], add: [["tick", "tick cb"]], n: "Registers a nextTick callback." },
+        { l: 0, st: [], ph: "micro", n: "The callback is complete. Node drains nextTick and microtasks <b>before</b> the next phase." },
+        { l: 5, st: ["tick cb"], rm: "tick", out: "tick", n: "Prints <b>tick</b>." },
+        { l: 4, st: ["immediate cb"], ph: "check", rm: "check", out: "immediate", n: "The next phase after poll is <b>check</b>. Prints <b>immediate</b>. This order is <b>always</b> the same inside an I/O callback." },
+        { l: 0, st: [], ph: "close", n: "Phase: close. Nothing to do. The loop starts the next turn." },
+        { l: 3, st: ["timeout cb"], ph: "timers", rm: "timers", out: "timeout", n: "Next turn, phase <b>timers</b>. Prints <b>timeout</b>." },
+        { l: 0, st: [], ph: "close", n: "Nothing remains. The process exits." }
+      ]
+    },
+    {
+      name: "3. Microtasks between timers",
+      code: [
+        "setTimeout(() => {",
+        "  console.log('t1');",
+        "  Promise.resolve().then(() => console.log('p1'));",
+        "}, 0);",
+        "setTimeout(() => {",
+        "  console.log('t2');",
+        "  Promise.resolve().then(() => console.log('p2'));",
+        "}, 0);"
+      ],
+      steps: [
+        { l: 1, ph: "main", st: ["main()"], add: [["timers", "timer 1"]], n: "Registers timer 1." },
+        { l: 5, st: ["main()"], add: [["timers", "timer 2"]], n: "Registers timer 2. Sync code is complete." },
+        { l: 0, st: [], ph: "timers", n: "Phase: <b>timers</b>. Both timers have expired." },
+        { l: 2, st: ["timer 1"], rm: "timers", out: "t1", n: "Runs timer 1. Prints <b>t1</b>." },
+        { l: 3, st: ["timer 1"], add: [["micro", "p1 cb"]], n: "Queues a microtask <b>p1</b>." },
+        { l: 0, st: [], ph: "micro", n: "Timer 1 is complete. Since Node 11, Node drains microtasks <b>after each timer callback</b>." },
+        { l: 3, st: ["p1 cb"], rm: "micro", out: "p1", n: "Prints <b>p1</b>." },
+        { l: 6, st: ["timer 2"], ph: "timers", rm: "timers", out: "t2", n: "Back in the timers phase. Runs timer 2. Prints <b>t2</b>." },
+        { l: 7, st: ["timer 2"], add: [["micro", "p2 cb"]], n: "Queues microtask <b>p2</b>." },
+        { l: 7, st: ["p2 cb"], ph: "micro", rm: "micro", out: "p2", n: "Drains microtasks. Prints <b>p2</b>. Result: t1, p1, t2, p2." }
+      ]
+    },
+    {
+      name: "4. async / await",
+      code: [
+        "async function f() {",
+        "  console.log('A');",
+        "  await null;",
+        "  console.log('B');",
+        "}",
+        "f();",
+        "Promise.resolve().then(() => console.log('C'));",
+        "console.log('D');"
+      ],
+      steps: [
+        { l: 6, ph: "main", st: ["main()", "f()"], n: "Calls <code>f()</code>. An async function runs <b>synchronously</b> until the first <code>await</code>." },
+        { l: 2, st: ["main()", "f()", "console.log"], out: "A", n: "Prints <b>A</b>." },
+        { l: 3, st: ["main()", "f()"], add: [["micro", "resume f()"]], n: "<code>await null</code>: V8 suspends <code>f</code>. The rest of <code>f</code> becomes a microtask. <code>f()</code> returns a pending promise." },
+        { l: 7, st: ["main()", "Promise.then"], add: [["micro", "C cb"]], n: "Queues the <b>C</b> callback after the resume of f." },
+        { l: 8, st: ["main()", "console.log"], out: "D", n: "Prints <b>D</b>. Sync code is complete." },
+        { l: 4, st: ["f() (resumed)"], ph: "micro", rm: "micro", out: "B", n: "Drains microtasks in FIFO order. Resumes <code>f</code>. Prints <b>B</b>." },
+        { l: 7, st: ["C cb"], rm: "micro", out: "C", n: "Prints <b>C</b>. Result: A, D, B, C." }
+      ]
+    }
+  ];
+
+  const PH = [["main", "main script"], ["micro", "nextTick + microtasks"], ["timers", "timers"], ["pending", "pending"], ["poll", "poll"], ["check", "check"], ["close", "close"]];
+  const QS = { tick: "c-tick", micro: "c-micro", timers: "c-timer", io: "c-io", check: "c-check" };
+  const $ = id => document.getElementById(id);
+  let sc = 0, i = -1, states = [], timer = null;
+
+  function build() {
+    states = [];
+    let s = { l: 0, ph: "main", st: [], q: { tick: [], micro: [], timers: [], io: [], check: [] }, out: [], n: "Press <b>Step</b> to start. Watch the queues on the right." };
+    states.push(s);
+    SC[sc].steps.forEach(step => {
+      const q = {}; for (const k in s.q) q[k] = s.q[k].slice();
+      if (step.rm) q[step.rm].shift();
+      (step.add || []).forEach(([k, v]) => q[k].push(v));
+      s = { l: step.l, ph: step.ph || s.ph, st: step.st || [], q, out: step.out ? s.out.concat(step.out) : s.out, n: step.n };
+      states.push(s);
+    });
+  }
+  function chips(arr, cls) { return arr.map(x => `<span class="chip ${cls}">${IP.esc(x)}</span>`).join(""); }
+  function render() {
+    const s = states[i < 0 ? 0 : i + 1] || states[states.length - 1];
+    const cur = i < 0 ? states[0] : states[i + 1];
+    $("code").innerHTML = SC[sc].code.map((c, k) => `<div class="ln ${cur.l === k + 1 ? "cur" : ""}"><i>${k + 1}</i><span>${IP.highlight(c)}</span></div>`).join("");
+    $("phases").innerHTML = PH.map(([k, t]) => `<span class="${k === "micro" ? "micro " : ""}${cur.ph === k ? "on" : ""}">${t}</span>`).join("");
+    $("q-stack").innerHTML = chips(cur.st.slice().reverse(), "");
+    for (const k in QS) $("q-" + k).innerHTML = chips(cur.q[k], QS[k]);
+    $("out").innerHTML = cur.out.map(IP.esc).join("<br>") || '<span class="muted">(empty)</span>';
+    $("note").innerHTML = cur.n;
+    $("cnt").textContent = `step ${i + 1} / ${SC[sc].steps.length}`;
+    $("b-prev").disabled = i < 0;
+    $("b-next").disabled = i >= SC[sc].steps.length - 1;
+  }
+  function stop() { clearInterval(timer); timer = null; $("b-play").textContent = "Auto ▶▶"; }
+  $("sc").innerHTML = SC.map((s, k) => `<option value="${k}">${s.name}</option>`).join("");
+  $("sc").onchange = e => { stop(); sc = +e.target.value; i = -1; build(); render(); };
+  $("b-next").onclick = () => { if (i < SC[sc].steps.length - 1) { i++; render(); } };
+  $("b-prev").onclick = () => { stop(); if (i >= 0) { i--; render(); } };
+  $("b-reset").onclick = () => { stop(); i = -1; render(); };
+  $("b-play").onclick = () => {
+    if (timer) return stop();
+    if (i >= SC[sc].steps.length - 1) i = -1;
+    $("b-play").textContent = "Pause ❚❚";
+    timer = setInterval(() => { if (i >= SC[sc].steps.length - 1) return stop(); i++; render(); }, 1300);
+  };
+  build(); render();
+})();
+</script>
+</body>
+</html>

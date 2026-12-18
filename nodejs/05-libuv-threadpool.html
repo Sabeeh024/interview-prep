@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>libuv & the Thread Pool</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  .lanes .lane { display: grid; grid-template-columns: 5.5em 1fr; align-items: center; margin: 4px 0; font-size: 0.8rem; }
+  .lanes .track { position: relative; height: 22px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+  .lanes .job { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; background: var(--amber); color: #fff; font-size: 0.7rem; display: flex; align-items: center; justify-content: center; width: 0; transition: width linear; overflow: hidden; }
+  .ctrl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.8rem; }
+  @media (max-width: 700px) { .ctrl { grid-template-columns: 1fr; } }
+  .ctrl output { font-family: var(--mono); font-weight: 700; }
+</style>
+</head>
+<body data-root=".." data-topic="threadpool">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>Where does each operation go?</h2>
+<div class="figure">
+<svg viewBox="0 0 700 300" role="img" aria-label="libuv routes work to the OS or to the thread pool">
+  <defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
+  <rect class="box-accent" x="250" y="10" width="200" height="46" rx="8"/><text x="350" y="38" text-anchor="middle" font-weight="600">JS thread (event loop)</text>
+  <rect class="box-amber" x="250" y="96" width="200" height="46" rx="8"/><text x="350" y="124" text-anchor="middle" font-weight="600">libuv</text>
+  <path class="line" d="M350,56 L350,94" marker-end="url(#a5)"/>
+  <rect class="box-blue" x="20" y="180" width="300" height="110" rx="8"/>
+  <text x="170" y="204" text-anchor="middle" font-weight="600">OS kernel async I/O</text>
+  <text x="170" y="224" text-anchor="middle" font-size="12" class="t-muted">epoll (Linux) · kqueue (macOS) · IOCP (Windows)</text>
+  <text x="170" y="250" text-anchor="middle" font-size="13">TCP / UDP / HTTP sockets · pipes</text>
+  <text x="170" y="270" text-anchor="middle" font-size="13">signals · child process I/O · dns.resolve</text>
+  <rect class="box-red" x="380" y="180" width="300" height="110" rx="8"/>
+  <text x="530" y="204" text-anchor="middle" font-weight="600">Thread pool (default 4)</text>
+  <text x="530" y="224" text-anchor="middle" font-size="12" class="t-muted">UV_THREADPOOL_SIZE · max 1024</text>
+  <text x="530" y="250" text-anchor="middle" font-size="13">fs.* · dns.lookup</text>
+  <text x="530" y="270" text-anchor="middle" font-size="13">crypto.pbkdf2/scrypt/randomBytes · zlib</text>
+  <path class="line" d="M300,142 L200,178" marker-end="url(#a5)"/>
+  <path class="line" d="M400,142 L500,178" marker-end="url(#a5)"/>
+  <text x="200" y="162" text-anchor="end" font-size="12" class="t-muted">has non-blocking OS API</text>
+  <text x="500" y="162" font-size="12" class="t-muted">only blocking OS API</text>
+</svg>
+<div class="cap">Rule: if the OS has a good non-blocking API, libuv uses it. If not, libuv runs the blocking call on a pool thread.</div>
+</div>
+
+<h2>Interactive: thread pool simulator</h2>
+<div class="widget">
+  <div class="w-title">Run N crypto.pbkdf2 calls (each needs 1 s of CPU)</div>
+  <div class="ctrl">
+    <label>Tasks: <output id="o-n">8</output><br><input type="range" id="n" min="1" max="16" value="8"></label>
+    <label>UV_THREADPOOL_SIZE: <output id="o-p">4</output><br><input type="range" id="p" min="1" max="8" value="4"></label>
+    <label>CPU cores: <output id="o-c">8</output><br><input type="range" id="c" min="1" max="8" value="8"></label>
+  </div>
+  <div class="btn-row"><button class="btn primary" id="run">Run</button><span id="res" class="small"></span></div>
+  <div class="lanes" id="lanes"></div>
+  <p class="small muted">Simplified model: if more threads are busy than cores exist, each task runs slower by the factor busy ÷ cores.</p>
+</div>
+
+<div class="full">
+<h2>Try it on your machine</h2>
+<pre><code>// pool.js
+const crypto = require('node:crypto');
+const start = Date.now();
+for (let i = 1; i <= 8; i++) {
+  crypto.pbkdf2('pw', 'salt', 500_000, 64, 'sha512', () => {
+    console.log(`task ${i}: ${Date.now() - start} ms`);
+  });
+}</code></pre>
+<pre><code># default pool: tasks finish in 2 groups of 4
+node pool.js
+# bigger pool: all 8 finish together (if you have ≥ 8 cores)
+UV_THREADPOOL_SIZE=8 node pool.js</code></pre>
+
+<h2>The DNS trap</h2>
+<p><code>http.get('http://api.example.com')</code> calls <code>dns.lookup()</code> by default. <code>dns.lookup()</code> uses a pool thread. If DNS is slow, the 4 threads are busy with DNS. Now <code>fs.readFile</code> calls wait in the pool queue too.</p>
+<div class="callout warn"><b>Fixes</b><ul>
+  <li>Cache DNS results (for example <code>cacheable-lookup</code>), or use keep-alive so you do fewer lookups.</li>
+  <li>Use <code>dns.resolve*</code> (c-ares, no pool) where you do not need <code>/etc/hosts</code> behavior.</li>
+  <li>Increase <code>UV_THREADPOOL_SIZE</code> after you measure.</li>
+</ul></div>
+
+<div class="callout senior"><b>Senior insight</b><p>The thread pool is a <b>hidden shared resource</b>. Slow disks (network file systems), many <code>bcrypt</code> hashes, DNS and <code>zlib</code> all compete for 4 threads. Symptoms: file reads become slow, but CPU is low and the event loop delay is low. Check the pool before you blame the disk.</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  ["n", "p", "c"].forEach(k => $(k).oninput = () => ($("o-" + k).textContent = $(k).value));
+  let timers = [];
+  $("run").onclick = () => {
+    timers.forEach(clearTimeout); timers = [];
+    const N = +$("n").value, P = +$("p").value, C = +$("c").value;
+    const SPEED = 1200; // ms of animation per simulated second
+    // event-driven simulation
+    const lanes = Array.from({ length: P }, () => []);
+    let t = 0, next = 0, running = [];   // running: {lane, id, left(sec of cpu), start}
+    const free = Array.from({ length: P }, (_, i) => i);
+    while (next < N || running.length) {
+      while (free.length && next < N) { const lane = free.shift(); running.push({ lane, id: ++next, left: 1, start: t }); }
+      const factor = Math.max(1, running.length / C);
+      const dt = Math.min(...running.map(r => r.left)) * factor;
+      t += dt;
+      running.forEach(r => (r.left -= dt / factor));
+      running = running.filter(r => {
+        if (r.left <= 1e-9) { lanes[r.lane].push({ id: r.id, s: r.start, e: t }); free.push(r.lane); free.sort((a, b) => a - b); return false; }
+        return true;
+      });
+    }
+    const total = t;
+    $("lanes").innerHTML = lanes.map((jobs, i) => `<div class="lane"><b>thread ${i + 1}</b><div class="track">${jobs.map(j => `<div class="job" data-s="${j.s}" data-e="${j.e}" style="left:${(j.s / total) * 100}%">#${j.id}</div>`).join("")}</div></div>`).join("") +
+      `<div class="lane"><span></span><div class="small muted" style="display:flex;justify-content:space-between"><span>0 s</span><span>${total.toFixed(1)} s</span></div></div>`;
+    $("res").innerHTML = `Total time ≈ <b>${total.toFixed(1)} s</b> · rounds ≈ ceil(${N} / ${P}) = ${Math.ceil(N / P)}${P > C ? ` · <span class="bad">pool > cores: threads share CPU</span>` : ""}`;
+    $("lanes").querySelectorAll(".job").forEach(el => {
+      const s = +el.dataset.s, e = +el.dataset.e;
+      timers.push(setTimeout(() => { el.style.transitionDuration = (e - s) * SPEED + "ms"; el.style.width = ((e - s) / total) * 100 + "%"; }, s * SPEED));
+    });
+  };
+  $("run").click();
+})();
+</script>
+</body>
+</html>

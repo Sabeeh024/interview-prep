@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Error Handling</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  .cls-item { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0.7rem; border: 1px solid var(--border); border-radius: 8px; margin: 5px 0; background: var(--surface); flex-wrap: wrap; }
+  .cls-item .txt { flex: 1; min-width: 14em; font-size: 0.9rem; }
+  .cls-item.right { border-color: var(--accent); background: var(--accent-soft); }
+  .cls-item.wrong { border-color: var(--red); background: var(--red-soft); }
+  .cls-item .why { flex-basis: 100%; font-size: 0.82rem; display: none; }
+  .cls-item.right .why, .cls-item.wrong .why { display: block; }
+</style>
+</head>
+<body data-root=".." data-topic="errors">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>Decision flow: what to do with an error</h2>
+<div class="figure">
+<svg viewBox="0 0 700 330" role="img" aria-label="Error handling decision flowchart">
+  <defs><marker id="a12" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
+  <rect class="box" x="260" y="10" width="180" height="44" rx="22"/><text x="350" y="37" text-anchor="middle" font-weight="600">An error occurs</text>
+  <polygon points="350,80 470,120 350,160 230,120" class="box-amber"/><text x="350" y="116" text-anchor="middle" font-size="13">Expected in normal</text><text x="350" y="133" text-anchor="middle" font-size="13">operation?</text>
+  <rect class="box-accent" x="20" y="180" width="240" height="64" rx="8"/><text x="140" y="204" text-anchor="middle" font-weight="600">Operational error</text><text x="140" y="224" text-anchor="middle" font-size="12" class="t-muted">timeout · ECONNREFUSED · 404 · bad input</text>
+  <rect class="box-red" x="440" y="180" width="240" height="64" rx="8"/><text x="560" y="204" text-anchor="middle" font-weight="600">Programmer error (bug)</text><text x="560" y="224" text-anchor="middle" font-size="12" class="t-muted">TypeError · undefined access · bad args</text>
+  <rect class="box-blue" x="20" y="266" width="240" height="56" rx="8"/><text x="140" y="290" text-anchor="middle" font-size="13">Handle: retry · fallback ·</text><text x="140" y="308" text-anchor="middle" font-size="13">return 4xx/5xx · log</text>
+  <rect class="box-blue" x="440" y="266" width="240" height="56" rx="8"/><text x="560" y="290" text-anchor="middle" font-size="13">Log → exit(1) → process manager</text><text x="560" y="308" text-anchor="middle" font-size="13">restarts → fix the code</text>
+  <path class="line" d="M350,54 L350,78" marker-end="url(#a12)"/>
+  <path class="line" d="M230,120 L140,120 L140,178" marker-end="url(#a12)"/><text x="185" y="112" text-anchor="middle" font-size="12">yes</text>
+  <path class="line" d="M470,120 L560,120 L560,178" marker-end="url(#a12)"/><text x="515" y="112" text-anchor="middle" font-size="12">no</text>
+  <path class="line" d="M140,244 L140,264" marker-end="url(#a12)"/><path class="line" d="M560,244 L560,264" marker-end="url(#a12)"/>
+</svg>
+</div>
+
+<h2>Interactive: classify the error</h2>
+<div class="widget">
+  <div class="w-title">Operational or programmer error?</div>
+  <div id="cls"></div>
+  <p class="small" id="cls-score"></p>
+</div>
+
+<div class="full">
+<h2>Where errors go in each async style</h2>
+<table>
+  <tr><th>Style</th><th>How the error arrives</th><th>If you ignore it</th></tr>
+  <tr><td>Sync code</td><td><code>throw</code> → <code>try/catch</code></td><td><code>uncaughtException</code> → crash</td></tr>
+  <tr><td>Callback</td><td><code>cb(err)</code></td><td>Silent failure (bug)</td></tr>
+  <tr><td>Promise / async</td><td>rejection → <code>.catch</code> / <code>try { await }</code></td><td><code>unhandledRejection</code> → crash (Node 15+)</td></tr>
+  <tr><td>EventEmitter / stream</td><td><code>'error'</code> event</td><td>Throws → crash</td></tr>
+</table>
+
+<h2>try/catch does not catch callback errors</h2>
+<pre><code>try {
+  setTimeout(() => { throw new Error('boom'); }, 0);
+} catch (e) {
+  console.log('never runs'); // the throw happens later, on a new stack
+}
+
+try {
+  await new Promise((_, rej) => setTimeout(() => rej(new Error('boom')), 0));
+} catch (e) {
+  console.log('caught');     // OK: await brings the rejection back here
+}</code></pre>
+
+<h2>A central error handler</h2>
+<pre><code>class AppError extends Error {
+  constructor(message, { status = 500, code = 'INTERNAL', cause } = {}) {
+    super(message, { cause });
+    this.name = 'AppError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+// Express error middleware (last)
+app.use((err, req, res, next) => {
+  const isApp = err instanceof AppError;
+  const status = isApp ? err.status : 500;
+  req.log.error({ err, code: err.code }, 'request failed');
+  res.status(status).json({
+    error: isApp ? err.code : 'INTERNAL',
+    message: status < 500 ? err.message : 'Internal server error' // hide internals
+  });
+});
+
+// Process-level safety net
+process.on('unhandledRejection', reason => { throw reason; }); // → uncaughtException
+process.on('uncaughtException', err => {
+  logger.fatal(err);
+  process.exitCode = 1;
+  shutdownGracefully();   // stop accepting, finish in-flight work, then exit
+});</code></pre>
+
+<div class="callout senior"><b>Senior insight</b><p>"Let it crash" is safe only with the right infrastructure: several instances, a process manager or orchestrator that restarts, health checks, and alerting on restart rate. Say this in the interview. A crash without restarts is an outage.</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  const ITEMS = [
+    ["The database returns ECONNREFUSED.", "op", "The network or DB can be down. This is expected. Retry with backoff, then return 503."],
+    ["TypeError: Cannot read properties of undefined (reading 'id').", "prog", "Your code accessed a missing value. It is a bug. Fix the code."],
+    ["A user sends an email address without '@'.", "op", "Invalid input is expected. Return 400 with a clear message."],
+    ["You call a function with a string where it needs a number.", "prog", "Wrong arguments from your own code is a bug."],
+    ["An upstream API times out after 5 s.", "op", "Timeouts happen. Retry if idempotent, use a circuit breaker, or return a fallback."],
+    ["A request for /users/999 finds no user.", "op", "Not found is a normal outcome. Return 404."],
+    ["A JSON.parse of your own config file throws at startup.", "prog", "Your deployment is broken. Fail fast at startup. Do not continue."],
+    ["The disk is full (ENOSPC) when you write a log.", "op", "A runtime system condition. Handle it (alert, drop, fall back). It is not a code bug."]
+  ];
+  const box = document.getElementById("cls"), score = document.getElementById("cls-score");
+  let answered = 0, right = 0;
+  box.innerHTML = ITEMS.map(([t], i) => `<div class="cls-item" data-i="${i}"><span class="txt">${IP.esc(t)}</span>
+    <button class="btn" data-a="op">Operational</button><button class="btn" data-a="prog">Programmer</button><div class="why"></div></div>`).join("");
+  box.querySelectorAll(".cls-item").forEach(row => row.querySelectorAll("button").forEach(b => b.onclick = () => {
+    if (row.classList.contains("right") || row.classList.contains("wrong")) return;
+    const [, ans, why] = ITEMS[+row.dataset.i];
+    const ok = b.dataset.a === ans;
+    row.classList.add(ok ? "right" : "wrong");
+    row.querySelector(".why").innerHTML = `<b>${ans === "op" ? "Operational" : "Programmer"}.</b> ${why}`;
+    answered++; if (ok) right++;
+    score.innerHTML = `Score: <b>${right} / ${answered}</b>${answered === ITEMS.length ? " — complete." : ""}`;
+  }));
+})();
+</script>
+</body>
+</html>

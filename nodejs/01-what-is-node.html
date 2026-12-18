@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What Node.js Is</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  #arch .layer { cursor: pointer; }
+  #arch .layer rect { transition: stroke-width .15s, filter .15s; }
+  #arch .layer:hover rect, #arch .layer.sel rect { stroke-width: 3; filter: brightness(0.97); }
+  #arch-info { min-height: 4.5em; }
+</style>
+</head>
+<body data-root=".." data-topic="intro">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>The architecture</h2>
+<p class="full">Node.js has layers. Your code is at the top. The operating system is at the bottom. Click a layer to see what it does.</p>
+
+<div class="widget">
+  <div class="w-title">Interactive: the Node.js layers</div>
+  <svg id="arch" viewBox="0 0 700 360" role="img" aria-label="Node.js architecture layers">
+    <g class="layer" data-k="app"><rect class="box-accent" x="2" y="4" width="696" height="44" rx="8"/><text x="350" y="31" text-anchor="middle" font-weight="600">Your application (JavaScript / TypeScript)</text></g>
+    <g class="layer" data-k="core"><rect class="box-blue" x="2" y="58" width="696" height="44" rx="8"/><text x="350" y="85" text-anchor="middle">Node.js core library (JS): fs · http · net · stream · events · crypto</text></g>
+    <g class="layer" data-k="bind"><rect class="box" x="2" y="112" width="696" height="44" rx="8"/><text x="350" y="139" text-anchor="middle">Node.js bindings (C++) — connect JS calls to native code</text></g>
+    <g class="layer" data-k="v8"><rect class="box-purple" x="2" y="166" width="336" height="74" rx="8"/><text x="170" y="196" text-anchor="middle" font-weight="600">V8</text><text x="170" y="218" text-anchor="middle" class="t-muted" font-size="13">parse · JIT compile · run JS · GC</text></g>
+    <g class="layer" data-k="uv"><rect class="box-amber" x="362" y="166" width="336" height="74" rx="8"/><text x="530" y="196" text-anchor="middle" font-weight="600">libuv</text><text x="530" y="218" text-anchor="middle" class="t-muted" font-size="13">event loop · async I/O · thread pool</text></g>
+    <g class="layer" data-k="os"><rect class="box" x="362" y="250" width="160" height="54" rx="8"/><text x="442" y="273" text-anchor="middle" font-size="13">OS async I/O</text><text x="442" y="292" text-anchor="middle" class="t-muted" font-size="12">epoll · kqueue · IOCP</text></g>
+    <g class="layer" data-k="pool"><rect class="box" x="538" y="250" width="160" height="54" rx="8"/><text x="618" y="273" text-anchor="middle" font-size="13">Thread pool (4)</text><text x="618" y="292" text-anchor="middle" class="t-muted" font-size="12">fs · dns · crypto · zlib</text></g>
+    <g class="layer" data-k="hw"><rect class="box" x="2" y="314" width="696" height="42" rx="8"/><text x="350" y="340" text-anchor="middle">Operating system · network · disk · CPU</text></g>
+  </svg>
+  <div id="arch-info" class="callout note"><b>Click a layer</b><p>Each layer has one job. Select a layer to see its job and an example.</p></div>
+</div>
+
+<div class="full">
+<h2>The main idea in 4 steps</h2>
+<p>Node uses the <b>reactor pattern</b>. One JavaScript thread does the work. It never waits for slow I/O.</p>
+</div>
+
+<div class="figure">
+<svg viewBox="0 0 720 230" role="img" aria-label="Reactor pattern flow">
+  <defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
+  <rect class="box-blue" x="10" y="40" width="140" height="70" rx="8"/><text x="80" y="70" text-anchor="middle" font-weight="600">1. Request</text><text x="80" y="92" text-anchor="middle" font-size="12" class="t-muted">event arrives</text>
+  <rect class="box-accent" x="195" y="40" width="150" height="70" rx="8"/><text x="270" y="68" text-anchor="middle" font-weight="600">2. JS thread</text><text x="270" y="90" text-anchor="middle" font-size="12" class="t-muted">runs handler, starts I/O</text>
+  <rect class="box-amber" x="390" y="40" width="150" height="70" rx="8"/><text x="465" y="68" text-anchor="middle" font-weight="600">3. libuv</text><text x="465" y="90" text-anchor="middle" font-size="12" class="t-muted">OS or thread pool works</text>
+  <rect class="box-purple" x="585" y="40" width="125" height="70" rx="8"/><text x="647" y="68" text-anchor="middle" font-weight="600">4. Done</text><text x="647" y="90" text-anchor="middle" font-size="12" class="t-muted">callback queued</text>
+  <path class="line" d="M150,75 L193,75" marker-end="url(#a1)"/>
+  <path class="line" d="M345,75 L388,75" marker-end="url(#a1)"/>
+  <path class="line" d="M540,75 L583,75" marker-end="url(#a1)"/>
+  <path class="line-accent" d="M647,110 C647,190 270,200 270,112" marker-end="url(#a1)"/>
+  <text x="460" y="190" text-anchor="middle" font-size="13">event loop gives the callback to the JS thread</text>
+  <text x="270" y="25" text-anchor="middle" font-size="12" class="t-muted">The JS thread is free while step 3 runs. It serves other requests.</text>
+</svg>
+<div class="cap">Reactor pattern: the JS thread starts I/O and continues. libuv tells it when the I/O is complete.</div>
+</div>
+
+<div class="full">
+<h3>Memory aid: one waiter in a restaurant</h3>
+<div class="grid-2">
+  <div class="card"><b>🧑‍🍳 Blocking server (thread per request)</b><p class="small">Each waiter takes one order, goes to the kitchen and <b>waits</b> there until the food is ready. You need many waiters. Waiters cost memory.</p></div>
+  <div class="card"><b>🏃 Node.js (one waiter)</b><p class="small">One waiter takes an order, gives it to the kitchen, and <b>immediately</b> takes the next order. The kitchen rings a bell when food is ready. The waiter must never cook. If the waiter cooks (CPU work), all tables wait.</p></div>
+</div>
+<p class="small muted">Waiter = JS thread + event loop. Kitchen = OS and thread pool. Bell = callback in a queue.</p>
+
+<h2>Example: a server that does not block</h2>
+<pre><code>const http = require('node:http');
+const fs = require('node:fs/promises');
+
+http.createServer(async (req, res) => {
+  // The JS thread starts the file read and is free immediately.
+  const data = await fs.readFile('./data.json'); // thread pool does the read
+  res.end(data);                                 // runs later, as a callback
+}).listen(3000);
+
+console.log('Listening'); // prints first: the server does not wait for requests</code></pre>
+<p>While one request waits for the disk, Node accepts and starts other requests.</p>
+
+<h2>Threads inside one Node process</h2>
+<table>
+  <tr><th>Thread</th><th>Count</th><th>Job</th></tr>
+  <tr><td>Main thread</td><td>1</td><td>Runs your JS and the event loop</td></tr>
+  <tr><td>libuv thread pool</td><td>4 (default)</td><td>fs, dns.lookup, crypto, zlib</td></tr>
+  <tr><td>V8 platform threads</td><td>several</td><td>Concurrent GC marking, background JIT compile</td></tr>
+  <tr><td>worker_threads</td><td>0 to N (you create)</td><td>CPU-heavy JS</td></tr>
+</table>
+<div class="callout senior"><b>Senior insight</b><p>"Single-threaded" describes the <b>programming model</b>, not the process. You do not need locks for JS state, because only one callback runs at a time. But you can still have <b>race conditions</b> across <code>await</code> points: another request can change shared state between two awaits.</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  const info = {
+    app: ["Your application", "Your code: route handlers, business logic. It calls the Node core library. Example: <code>fs.readFile(path, cb)</code>."],
+    core: ["Node.js core library (JS)", "JavaScript modules that Node ships. They check arguments and call the bindings. Example: <code>lib/fs.js</code> validates the path, then calls the C++ <code>binding.open()</code>."],
+    bind: ["Bindings (C++)", "C++ code that connects JS functions to V8 and libuv. They convert JS values to C++ values and back."],
+    v8: ["V8", "Google's JavaScript engine (also used by Chrome). It parses JS, compiles it to machine code with a JIT, runs it, and does garbage collection. V8 does <b>not</b> know about files or sockets."],
+    uv: ["libuv", "A C library for async I/O. It owns the <b>event loop</b>. It gives network work to the OS and file work to its thread pool. It puts completed callbacks in queues."],
+    os: ["OS async I/O", "The kernel watches many sockets at once and tells libuv which ones are ready. Linux: epoll. macOS: kqueue. Windows: IOCP. No extra threads are needed."],
+    pool: ["Thread pool", "4 threads by default (<code>UV_THREADPOOL_SIZE</code>). They do work that has no good async OS API: file I/O, <code>dns.lookup</code>, <code>crypto.pbkdf2</code>, <code>zlib</code>."],
+    hw: ["Operating system / hardware", "The real resources: network cards, disks, CPU cores."]
+  };
+  const box = document.getElementById("arch-info");
+  document.querySelectorAll("#arch .layer").forEach(g => g.addEventListener("click", () => {
+    document.querySelectorAll("#arch .layer").forEach(x => x.classList.remove("sel"));
+    g.classList.add("sel");
+    const [t, d] = info[g.dataset.k];
+    box.innerHTML = `<b>${t}</b><p>${d}</p>`;
+  }));
+})();
+</script>
+</body>
+</html>

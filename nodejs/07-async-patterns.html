@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Async patterns</title>
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/registry.js"></script>
+<script src="data-core.js"></script>
+<script src="data-intermediate.js"></script>
+<script src="data-advanced.js"></script>
+<script src="../assets/app.js"></script>
+<style>
+  .pcfg { display: grid; grid-template-columns: 3.5em 8em 1fr 4.5em; gap: 0.5rem; align-items: center; margin: 6px 0; font-size: 0.85rem; }
+  .ptrack { position: relative; height: 22px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+  .pbar { position: absolute; left: 0; top: 2px; bottom: 2px; width: 0; border-radius: 3px; background: var(--muted); opacity: .5; }
+  .pbar.ok { background: var(--accent); opacity: 1; }
+  .pbar.no { background: var(--red); opacity: 1; }
+  .pstate { font-family: var(--mono); font-size: 0.75rem; }
+  .result { font-family: var(--mono); font-size: 0.85rem; padding: 0.5rem 0.7rem; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); min-height: 2.4em; white-space: pre-wrap; }
+</style>
+</head>
+<body data-root=".." data-topic="async">
+<div class="layout"><aside class="sidebar" id="sidebar"></aside>
+<main class="main"><div class="content">
+
+<h2>The same task in 3 styles</h2>
+<div class="grid-3">
+<div><b class="small">Callbacks</b>
+<pre><code>getUser(id, (err, u) => {
+  if (err) return cb(err);
+  getOrders(u, (err, o) => {
+    if (err) return cb(err);
+    getItems(o, (err, i) => {
+      if (err) return cb(err);
+      cb(null, i);
+    });
+  });
+});</code></pre></div>
+<div><b class="small">Promises</b>
+<pre><code>getUser(id)
+  .then(u => getOrders(u))
+  .then(o => getItems(o))
+  .then(items => use(items))
+  .catch(handle);</code></pre></div>
+<div><b class="small">async / await</b>
+<pre><code>try {
+  const u = await getUser(id);
+  const o = await getOrders(u);
+  const items = await getItems(o);
+  use(items);
+} catch (err) {
+  handle(err);
+}</code></pre></div>
+</div>
+
+<h2>Promise states</h2>
+<div class="figure">
+<svg viewBox="0 0 700 170" role="img" aria-label="Promise states">
+  <defs><marker id="a7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
+  <rect class="box-amber" x="40" y="55" width="160" height="56" rx="28"/><text x="120" y="88" text-anchor="middle" font-weight="600">pending</text>
+  <rect class="box-accent" x="420" y="10" width="220" height="56" rx="28"/><text x="530" y="36" text-anchor="middle" font-weight="600">fulfilled</text><text x="530" y="54" text-anchor="middle" font-size="12" class="t-muted">has a value → .then(onOk)</text>
+  <rect class="box-red" x="420" y="100" width="220" height="56" rx="28"/><text x="530" y="126" text-anchor="middle" font-weight="600">rejected</text><text x="530" y="144" text-anchor="middle" font-size="12" class="t-muted">has a reason → .catch(onErr)</text>
+  <path class="line" d="M200,75 L418,40" marker-end="url(#a7)"/><text x="300" y="45" font-size="12" class="t-muted">resolve(value)</text>
+  <path class="line" d="M200,92 L418,126" marker-end="url(#a7)"/><text x="300" y="132" font-size="12" class="t-muted">reject(error) / throw</text>
+  <text x="650" y="88" font-size="12" class="t-muted" text-anchor="end">"settled" = fulfilled or rejected. It never changes again.</text>
+</svg>
+</div>
+
+<h2>Interactive: Promise combinators</h2>
+<div class="widget">
+  <div class="w-title">Set 3 promises, then run a combinator</div>
+  <div id="pcfg"></div>
+  <div class="btn-row">
+    <button class="btn primary" data-m="all">Promise.all</button>
+    <button class="btn primary" data-m="allSettled">Promise.allSettled</button>
+    <button class="btn primary" data-m="race">Promise.race</button>
+    <button class="btn primary" data-m="any">Promise.any</button>
+    <button class="btn" data-m="seq">Sequential await</button>
+  </div>
+  <div class="result" id="pres">Press a button.</div>
+  <p class="small muted">The timers are real, but they run 2× faster than the labels show.</p>
+</div>
+
+<div class="full">
+<h2>Sequential vs parallel</h2>
+<div class="grid-2">
+<div><b class="bad">Slow: 2 s + 1 s = 3 s</b>
+<pre><code>const user = await getUser();      // 2 s
+const posts = await getPosts();    // 1 s, starts after getUser</code></pre></div>
+<div><b class="ok">Fast: max(2 s, 1 s) = 2 s</b>
+<pre><code>const [user, posts] = await Promise.all([
+  getUser(),   // both start now
+  getPosts()
+]);</code></pre></div>
+</div>
+
+<h2>The forEach trap</h2>
+<pre><code>// BUG: 'done' prints first. Errors become unhandled rejections.
+ids.forEach(async id => { await save(id); });
+console.log('done');
+
+// Sequential
+for (const id of ids) await save(id);
+
+// Parallel (all at once)
+await Promise.all(ids.map(id => save(id)));
+
+// Parallel with a limit (Node 22+ stream helpers)
+const { Readable } = require('node:stream');
+await Readable.from(ids).map(save, { concurrency: 5 }).toArray();</code></pre>
+
+<h2>Timeout and cancellation</h2>
+<pre><code>// Timeout any fetch after 3 s
+const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+
+// Cancel several operations together
+const ac = new AbortController();
+const { setTimeout: sleep } = require('node:timers/promises');
+const p1 = sleep(5000, null, { signal: ac.signal });
+const p2 = fetch(url, { signal: ac.signal });
+ac.abort();   // both reject with AbortError
+
+// Combine: user cancel OR timeout
+const signal = AbortSignal.any([ac.signal, AbortSignal.timeout(3000)]);</code></pre>
+
+<div class="callout senior"><b>Senior insight</b><p><code>Promise.race</code> with a timeout does <b>not</b> stop the slow operation. It only ignores its result. The socket, query or file handle stays busy. Real cancellation needs <code>AbortSignal</code> support in the operation.</p></div>
+</div>
+
+</div></main></div>
+
+<script>
+(function () {
+  const cfg = [{ ok: true, d: 2 }, { ok: false, d: 1 }, { ok: true, d: 3 }];
+  const box = document.getElementById("pcfg");
+  box.innerHTML = cfg.map((c, i) => `<div class="pcfg">
+      <b>p${i + 1}</b>
+      <select data-i="${i}" data-f="ok"><option value="1" ${c.ok ? "selected" : ""}>resolves</option><option value="0" ${!c.ok ? "selected" : ""}>rejects</option></select>
+      <div class="ptrack"><div class="pbar" id="bar${i}"></div></div>
+      <label class="small"><input type="number" min="1" max="5" value="${c.d}" data-i="${i}" data-f="d" style="width:3.2em"> s</label>
+    </div>`).join("") + `<div class="pcfg"><span></span><span></span><div class="small muted" style="display:flex;justify-content:space-between"><span>0</span><span>5 s</span></div><span></span></div>`;
+  box.addEventListener("change", e => {
+    const i = +e.target.dataset.i, f = e.target.dataset.f;
+    if (f === "ok") cfg[i].ok = e.target.value === "1"; else cfg[i].d = Math.max(1, Math.min(5, +e.target.value || 1));
+  });
+  const SCALE = 500, MAX = 5;
+  const res = document.getElementById("pres");
+  let run = 0;
+  function mk(i, id) {
+    const bar = document.getElementById("bar" + i);
+    bar.className = "pbar"; bar.style.transition = "none"; bar.style.width = "0";
+    return () => new Promise((resolve, reject) => {
+      requestAnimationFrame(() => { bar.style.transition = `width ${cfg[i].d * SCALE}ms linear`; bar.style.width = (cfg[i].d / MAX) * 100 + "%"; });
+      setTimeout(() => {
+        if (id !== run) return;
+        bar.classList.add(cfg[i].ok ? "ok" : "no");
+        cfg[i].ok ? resolve("v" + (i + 1)) : reject(new Error("e" + (i + 1)));
+      }, cfg[i].d * SCALE);
+    });
+  }
+  const fmt = x => x instanceof Error ? `Error(${x.message})` : JSON.stringify(x);
+  document.querySelectorAll("[data-m]").forEach(b => b.onclick = async () => {
+    const id = ++run, m = b.dataset.m;
+    const fns = cfg.map((_, i) => mk(i, id));
+    const t0 = performance.now();
+    res.textContent = `Running ${m === "seq" ? "sequential awaits" : "Promise." + m}…`;
+    const done = (txt, ok) => { if (id !== run) return; const ms = ((performance.now() - t0) / SCALE).toFixed(1); res.innerHTML = `<span class="${ok ? "ok" : "bad"}">${ok ? "fulfilled" : "rejected"}</span> after ≈${ms} s\n${IP.esc(txt)}`; };
+    try {
+      if (m === "seq") {
+        const out = [];
+        for (const f of fns) out.push(await f());
+        done(JSON.stringify(out) + "\nTotal = sum of all durations.", true);
+      } else {
+        const v = await Promise[m](fns.map(f => f().catch(e => { throw e; })));
+        let note = { all: "All fulfilled.", allSettled: "allSettled never rejects. Check each status.", race: "The first one to settle was a success.", any: "The first success wins. Rejections are ignored." }[m];
+        done((m === "allSettled" ? JSON.stringify(v.map(r => r.status === "fulfilled" ? { status: r.status, value: r.value } : { status: r.status, reason: fmt(r.reason) }), null, 1) : fmt(v)) + "\n" + note, true);
+      }
+    } catch (e) {
+      let note = { all: "all() rejects on the FIRST rejection. The other promises keep running.", race: "The first one to settle was a failure.", any: "All promises rejected → AggregateError.", seq: "A rejection stops the loop. Later promises never start." }[m];
+      done((e instanceof AggregateError ? `AggregateError [${e.errors.map(fmt).join(", ")}]` : fmt(e)) + "\n" + note, false);
+    }
+  });
+})();
+</script>
+</body>
+</html>
