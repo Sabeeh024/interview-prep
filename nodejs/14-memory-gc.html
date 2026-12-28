@@ -11,122 +11,278 @@
 <script src="data-advanced.js"></script>
 <script src="../assets/app.js"></script>
 <style>
-  .heap { display: grid; grid-template-columns: 1fr 2fr; gap: 0.8rem; }
-  @media (max-width: 700px) { .heap { grid-template-columns: 1fr; } }
-  .space { border: 2px solid var(--border); border-radius: 10px; padding: 0.5rem; min-height: 130px; }
-  .space h4 { margin: 0 0 0.4rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); display: flex; justify-content: space-between; }
-  .space.young { border-color: var(--blue); }
-  .space.old { border-color: var(--purple); }
-  .cells { display: flex; flex-wrap: wrap; gap: 5px; }
-  .obj { width: 42px; height: 42px; border-radius: 7px; font-size: 0.7rem; font-family: var(--mono); display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; border: 2px solid; user-select: none; transition: transform .15s; }
-  .obj:hover { transform: scale(1.08); }
-  .obj.live { background: var(--accent-soft); border-color: var(--accent); }
-  .obj.dead { background: var(--surface-2); border-color: var(--border); border-style: dashed; color: var(--muted); }
-  .obj.new { animation: pop .3s; }
-  @keyframes pop { from { transform: scale(.3); } to { transform: scale(1); } }
-  .gstats { display: flex; gap: 1.2rem; flex-wrap: wrap; font-size: 0.85rem; margin: 0.5rem 0; }
-  .gstats b { font-family: var(--mono); }
-  .glog { font-size: 0.85rem; min-height: 2.6em; }
+  /* GC stepper */
+  .gc-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 1rem; }
+  @media (max-width: 800px) { .gc-grid { grid-template-columns: minmax(0, 1fr); } }
+  .gc-code { background: var(--code-bg); color: var(--code-text); border-radius: 8px; padding: 0.5rem 0; font-family: var(--mono); font-size: 0.8rem; overflow-x: auto; }
+  .gc-code .ln { display: flex; padding: 0 0.7rem; white-space: pre; border-left: 3px solid transparent; }
+  .gc-code .ln i { color: #6b6f76; width: 1.6em; font-style: normal; flex-shrink: 0; }
+  .gc-code .ln.cur { background: rgba(108, 192, 112, .18); border-left-color: #6cc070; }
+  .gc-roots { margin-top: 0.6rem; border: 1px solid var(--border); border-radius: 8px; padding: 0.45rem 0.7rem; font-size: 0.8rem; }
+  .gc-roots b { font-size: 0.72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .gc-roots div { font-family: var(--mono); margin-top: 2px; }
+  .gc-sp { border: 1px solid var(--border); border-radius: 8px; padding: 0.4rem 0.5rem 0.5rem; margin-bottom: 0.5rem; }
+  .gc-sp.act { border: 2px solid var(--blue); }
+  .gc-sp.old { border-color: var(--purple); }
+  .gc-sph { display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; color: var(--muted); margin-bottom: 0.35rem; }
+  .gc-tag { font-size: 0.7rem; padding: 0 0.5em; border-radius: 999px; background: var(--surface-2); }
+  .gc-sp.act .gc-tag { background: var(--blue-soft); color: var(--blue); font-weight: 600; }
+  .gc-cells { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
+  .gc-c { height: 38px; border-radius: 6px; font-family: var(--mono); font-size: 0.7rem; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; }
+  .gc-c small { font-size: 0.65rem; opacity: .85; }
+  .gc-c.L { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent); }
+  .gc-c.D { color: var(--muted); border: 1px dashed var(--muted); text-decoration: line-through; }
+  .gc-c.M { background: var(--amber-soft); color: var(--amber); border: 2px solid var(--amber); }
+  .gc-c.G { color: var(--muted); border: 1px dotted var(--border); }
+  .gc-c.F { color: var(--red); border: 1px dashed var(--red); background: var(--red-soft); }
+  .gc-c.E { border: 1px dashed var(--border); }
+  .gc-note { font-size: 0.92rem; line-height: 1.6; border-radius: 8px; padding: 0.6rem 0.8rem; margin-top: 0.6rem; min-height: 4.4em; background: var(--blue-soft); }
+  .gc-note.oom { background: var(--red-soft); }
+  .gc-note code { background: rgba(0,0,0,.06); }
+  .gc-legend { display: flex; flex-wrap: wrap; gap: 0.9rem; font-size: 0.78rem; color: var(--muted); margin-top: 0.5rem; }
+  .gc-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .gc-legend i { width: 14px; height: 12px; border-radius: 3px; display: inline-block; }
+  .gc-count { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); }
+  .term { border-bottom: 1px dotted var(--muted); }
 </style>
 </head>
 <body data-root=".." data-topic="memory">
 <div class="layout"><aside class="sidebar" id="sidebar"></aside>
 <main class="main"><div class="content">
 
+<h2 id="terms">Terms you need first</h2>
+<p class="full">Read these before the rest of the page. Every later section uses them.</p>
+<h3>Basics</h3>
+<table>
+  <tr><th style="width:24%">Term</th><th>Meaning</th></tr>
+  <tr><td><b>Heap</b></td><td>The memory area where V8 keeps objects, arrays, strings and closures. The GC manages it.</td></tr>
+  <tr><td><b>Garbage collection (GC)</b></td><td>The automatic process that finds objects the program cannot reach and frees their memory.</td></tr>
+  <tr><td><b>Root (GC root)</b></td><td>A start point for the reachability check: the global object, module-level variables, local variables of running functions, and active handles (timers, sockets).</td></tr>
+  <tr><td><b>Reachable (live)</b></td><td>An object that a chain of references from a root can reach. The GC keeps it.</td></tr>
+  <tr><td><b>Garbage</b></td><td>An object that no root can reach. The GC can free it.</td></tr>
+  <tr><td><b>Strong reference</b></td><td>A normal reference. It keeps the target object alive.</td></tr>
+  <tr><td><b>Memory leak</b></td><td>Memory that is still reachable but that the program no longer needs. The GC cannot free it. In JS, a leak is always a forgotten reference.</td></tr>
+</table>
+<h3>Heap layout</h3>
+<table>
+  <tr><th style="width:24%">Term</th><th>Meaning</th></tr>
+  <tr><td><b>Generational hypothesis</b></td><td>Most objects die young. V8's heap design is based on this.</td></tr>
+  <tr><td><b>Young generation (new space)</b></td><td>A small area for new objects. The GC cleans it often and cheaply.</td></tr>
+  <tr><td><b>Semi-space (from-space / to-space)</b></td><td>New space has 2 halves. Objects are allocated in from-space. The GC copies live objects to to-space, then the halves swap roles. Only one half is in use at a time.</td></tr>
+  <tr><td><b>Old generation (old space)</b></td><td>A large area for long-lived objects. <code>--max-old-space-size</code> limits it.</td></tr>
+</table>
+
+<h2>Live or garbage?</h2>
+<p class="full">The GC asks one question about each object: <b>can a variable that exists right now still reach this object by following references?</b> If yes, the object is live. If no, it is garbage.</p>
+<div class="figure">
+<svg viewBox="0 0 700 250" role="img" aria-label="Roots point to live objects; a cycle with no root is garbage">
+  <defs><marker id="a14r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
+  <rect class="box-purple" x="10" y="10" width="680" height="54" rx="8"/>
+  <text x="350" y="32" text-anchor="middle" font-weight="600">Roots (always alive)</text>
+  <text x="350" y="52" text-anchor="middle" font-size="12">global object · module-level variables · locals of running functions · active timers and sockets</text>
+  <rect class="box-accent" x="60" y="100" width="120" height="44" rx="8"/><text x="120" y="127" text-anchor="middle">app</text>
+  <rect class="box-accent" x="230" y="100" width="120" height="44" rx="8"/><text x="290" y="127" text-anchor="middle">config</text>
+  <rect class="box-accent" x="400" y="100" width="120" height="44" rx="8"/><text x="460" y="127" text-anchor="middle">db pool</text>
+  <path class="line" d="M120,64 L120,98" marker-end="url(#a14r)"/>
+  <path class="line" d="M180,122 L228,122" marker-end="url(#a14r)"/>
+  <path class="line" d="M350,122 L398,122" marker-end="url(#a14r)"/>
+  <text x="600" y="127" text-anchor="middle" font-size="12" style="fill:var(--accent)">LIVE: a path</text>
+  <text x="600" y="143" text-anchor="middle" font-size="12" style="fill:var(--accent)">from a root</text>
+  <rect class="box" x="230" y="185" width="120" height="44" rx="8" style="stroke-dasharray:5 4"/><text x="290" y="212" text-anchor="middle" class="t-muted">A</text>
+  <rect class="box" x="400" y="185" width="120" height="44" rx="8" style="stroke-dasharray:5 4"/><text x="460" y="212" text-anchor="middle" class="t-muted">B</text>
+  <path class="line" d="M350,200 L398,200" marker-end="url(#a14r)"/>
+  <path class="line" d="M400,216 L352,216" marker-end="url(#a14r)"/>
+  <text x="600" y="203" text-anchor="middle" font-size="12" style="fill:var(--red)">GARBAGE: A and B point</text>
+  <text x="600" y="219" text-anchor="middle" font-size="12" style="fill:var(--red)">to each other, no root</text>
+</svg>
+<div class="cap">A cycle is not a leak. V8 checks reachability from roots, not reference counts.</div>
+</div>
+<pre><code>let order = { id: 1 };       // live: the variable `order` points to it
+order = null;                // no variable reaches the object → garbage
+
+function handle(req) {
+  const temp = { id: req.id }; // live while handle() runs (local variable)
+}                              // handle() returned → `temp` is gone → garbage
+
+const cache = [];              // module-level variable = a root
+cache.push({ id: 2 });         // live for as long as `cache` points to it</code></pre>
+
 <h2>The V8 heap</h2>
 <div class="figure">
-<svg viewBox="0 0 700 230" role="img" aria-label="V8 heap spaces">
+<svg viewBox="0 0 700 200" role="img" aria-label="New space with two halves, promotion to old space">
   <defs><marker id="a14" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
-  <rect class="box-blue" x="10" y="20" width="250" height="140" rx="10"/>
-  <text x="135" y="42" text-anchor="middle" font-weight="600">Young generation (new space)</text>
-  <rect class="box" x="25" y="55" width="105" height="60" rx="6"/><text x="77" y="82" text-anchor="middle" font-size="13">from-space</text><text x="77" y="100" text-anchor="middle" font-size="11" class="t-muted">allocate here</text>
-  <rect class="box" x="140" y="55" width="105" height="60" rx="6"/><text x="192" y="82" text-anchor="middle" font-size="13">to-space</text><text x="192" y="100" text-anchor="middle" font-size="11" class="t-muted">live copied here</text>
-  <text x="135" y="140" text-anchor="middle" font-size="12">Scavenge: fast, frequent, small</text>
-  <rect class="box-purple" x="330" y="20" width="360" height="140" rx="10"/>
-  <text x="510" y="42" text-anchor="middle" font-weight="600">Old generation (old space)</text>
-  <text x="510" y="72" text-anchor="middle" font-size="13">objects that survived 2 scavenges</text>
-  <text x="510" y="98" text-anchor="middle" font-size="13">Mark-Sweep-Compact: slower, less frequent</text>
-  <text x="510" y="124" text-anchor="middle" font-size="12" class="t-muted">limit: --max-old-space-size (MB)</text>
-  <path class="line" d="M260,90 L328,90" marker-end="url(#a14)"/><text x="294" y="82" text-anchor="middle" font-size="11">promote</text>
-  <rect class="box" x="10" y="175" width="220" height="44" rx="8"/><text x="120" y="202" text-anchor="middle" font-size="12">Large object space (never moved)</text>
-  <rect class="box" x="240" y="175" width="160" height="44" rx="8"/><text x="320" y="202" text-anchor="middle" font-size="12">Code space (JIT)</text>
-  <rect class="box-amber" x="410" y="175" width="280" height="44" rx="8"/><text x="550" y="202" text-anchor="middle" font-size="12">Outside heap: Buffers, native memory</text>
+  <rect class="box-blue" x="10" y="20" width="300" height="160" rx="10"/>
+  <text x="160" y="44" text-anchor="middle" font-weight="600">Young generation (new space)</text>
+  <rect class="box" x="25" y="60" width="130" height="64" rx="6"/><text x="90" y="86" text-anchor="middle" font-size="13">from-space</text><text x="90" y="106" text-anchor="middle" font-size="11" class="t-muted">new objects go here</text>
+  <rect class="box" x="165" y="60" width="130" height="64" rx="6"/><text x="230" y="86" text-anchor="middle" font-size="13">to-space</text><text x="230" y="106" text-anchor="middle" font-size="11" class="t-muted">empty, waits</text>
+  <text x="160" y="152" text-anchor="middle" font-size="12">cleaned by the minor GC (Scavenge)</text>
+  <text x="160" y="168" text-anchor="middle" font-size="11" class="t-muted">small · cleaned often · very fast</text>
+  <rect class="box-purple" x="390" y="20" width="300" height="160" rx="10"/>
+  <text x="540" y="44" text-anchor="middle" font-weight="600">Old generation (old space)</text>
+  <text x="540" y="86" text-anchor="middle" font-size="13">objects that survived 2 Scavenges</text>
+  <text x="540" y="152" text-anchor="middle" font-size="12">cleaned by the major GC (Mark-Sweep-Compact)</text>
+  <text x="540" y="168" text-anchor="middle" font-size="11" class="t-muted">large · cleaned less often · slower</text>
+  <path class="line" d="M310,92 L388,92" marker-end="url(#a14)"/><text x="349" y="84" text-anchor="middle" font-size="11">promote</text>
 </svg>
-<div class="cap">Generational hypothesis: most objects die young. So V8 cleans the small young space often and cheaply.</div>
+<div class="cap">Generational hypothesis: most objects die young. So V8 cleans the small new space often and cheaply.</div>
 </div>
 
-<h2>Interactive: garbage collector simulator</h2>
+<h2>The two garbage collectors</h2>
+<div class="grid-2">
+<div class="card">
+<b>Minor GC (Scavenge)</b>: cleans <b>new space only</b>. It runs when from-space is full.
+<ol class="small" style="margin-bottom:0">
+  <li><b>Find</b> the live objects: start at the roots and follow references.</li>
+  <li><b>Copy</b> each live object to to-space. If the object already survived one Scavenge, <span class="term">promote</span> it instead: move it to old space.</li>
+  <li><b>Update</b> every reference so that it points to the new copy.</li>
+  <li><b>Swap</b> the halves. The old from-space is now free in one step. V8 never touches the garbage.</li>
+</ol>
+<p class="small" style="margin:0.4rem 0 0">Cost depends on the number of <b>live</b> objects. Dead objects cost nothing.</p>
+</div>
+<div class="card">
+<b>Major GC (Mark-Sweep-Compact)</b>: cleans <b>the whole heap</b>, including old space. It runs when old space reaches its current limit.
+<ol class="small" style="margin-bottom:0">
+  <li><b>Mark</b>: start at the roots, follow references, and mark each object it reaches.</li>
+  <li><b>Sweep</b>: free the memory of every unmarked object. This leaves holes.</li>
+  <li><b>Compact</b>: move live objects together, so the holes become one large free block.</li>
+</ol>
+<p class="small" style="margin:0.4rem 0 0">Slower. V8 does most of the work on helper threads, but the JS thread still pauses a little. During a pause, the event loop stops.</p>
+</div>
+</div>
+<p class="small muted"><b>Promotion</b> = moving an object from new space to old space after it survives 2 Scavenges. V8 stops copying it back and forth.</p>
+
+<h2>Interactive: watch the GC run your code</h2>
 <div class="widget">
-  <div class="w-title">Allocate objects, then run GC</div>
-  <p class="small muted">Green = reachable from a root (live). Grey dashed = no references (garbage). <b>Click an object</b> to add or remove its reference. The number is its age (scavenges survived).</p>
+  <div class="w-title">GC stepper</div>
   <div class="btn-row">
-    <button class="btn primary" id="al1">Allocate 1</button>
-    <button class="btn primary" id="al4">Allocate 4</button>
-    <button class="btn" id="sc">Run Scavenge (minor GC)</button>
-    <button class="btn" id="ms">Run Mark-Sweep (major GC)</button>
-    <button class="btn" id="rs">Reset</button>
-    <label class="small"><input type="checkbox" id="leak"> Leak mode: push every object into a global array</label>
+    <select id="gc-sc"></select>
+    <button class="btn" id="gc-prev">◀ Back</button>
+    <button class="btn primary" id="gc-next">Next ▶</button>
+    <button class="btn" id="gc-reset">Restart</button>
+    <span class="gc-count" id="gc-cnt"></span>
   </div>
-  <div class="heap">
-    <div class="space young"><h4><span>Young (max 8)</span><span id="yc"></span></h4><div class="cells" id="young"></div></div>
-    <div class="space old"><h4><span>Old (max 24)</span><span id="oc"></span></h4><div class="cells" id="old"></div></div>
+  <div class="gc-grid">
+    <div>
+      <div class="gc-code" id="gc-code"></div>
+      <div class="gc-roots"><b>Roots right now</b><div id="gc-roots"></div></div>
+    </div>
+    <div>
+      <div class="gc-sp" id="gc-spA"><div class="gc-sph"><span>New space · half A</span><span class="gc-tag" id="gc-tagA"></span></div><div class="gc-cells" id="gc-A"></div></div>
+      <div class="gc-sp" id="gc-spB"><div class="gc-sph"><span>New space · half B</span><span class="gc-tag" id="gc-tagB"></span></div><div class="gc-cells" id="gc-B"></div></div>
+      <div class="gc-sp old"><div class="gc-sph"><span>Old space</span><span class="gc-tag" id="gc-tagO"></span></div><div class="gc-cells" id="gc-O"></div></div>
+    </div>
   </div>
-  <div class="gstats"><span>Minor GCs: <b id="s1">0</b></span><span>Major GCs: <b id="s2">0</b></span><span>Promoted: <b id="s3">0</b></span><span>Freed: <b id="s4">0</b></span></div>
-  <div class="glog callout note" id="glog"><b>Ready</b><p>Allocate objects. About 70% die young (no reference).</p></div>
+  <div class="gc-note" id="gc-note"></div>
+  <div class="gc-legend">
+    <span><i class="gc-c L"></i>live (a root reaches it)</span>
+    <span><i class="gc-c D"></i>garbage (nothing reaches it)</span>
+    <span><i class="gc-c M"></i>marked live by the GC</span>
+    <span><i class="gc-c G"></i>already copied away</span>
+    <span><i class="gc-c F"></i>freed (hole)</span>
+  </div>
 </div>
 
 <div class="full">
+<h2>When old space gets full</h2>
+<ol>
+  <li><b>Old space reaches its current limit → a major GC runs.</b> If it frees enough, the program continues. If most objects are still live, V8 grows old space, up to the hard maximum (<code>--max-old-space-size</code>).</li>
+  <li><b>Near the hard maximum → GC thrashing.</b> Thrashing means major GCs run again and again but free almost nothing. Each one pauses the event loop, so latency goes up for every request.</li>
+  <li><b>A GC cannot make room → crash.</b> V8 stops the process with <code>FATAL ERROR: … JavaScript heap out of memory</code>. You cannot catch this error. On Linux the exit code is 134.</li>
+</ol>
+<div class="figure">
+<svg viewBox="0 0 700 220" role="img" aria-label="Heap usage over time: healthy saw-tooth versus rising low points that end in a crash">
+  <line x1="40" y1="190" x2="680" y2="190" class="line"/><line x1="40" y1="20" x2="40" y2="190" class="line"/>
+  <line x1="40" y1="40" x2="680" y2="40" style="stroke:var(--red);stroke-dasharray:6 4"/>
+  <text x="48" y="34" font-size="12" style="fill:var(--red)">heap limit</text>
+  <polyline fill="none" style="stroke:var(--accent);stroke-width:2" points="40,170 70,140 75,170 105,140 110,170 140,140 145,170 175,140 180,170"/>
+  <polyline fill="none" style="stroke:var(--amber);stroke-width:2" points="180,170 220,130 225,155 265,115 270,140 310,100 315,125 355,85 360,108 400,72 405,92"/>
+  <polyline fill="none" style="stroke:var(--red);stroke-width:2" points="405,92 430,55 433,62 455,45 457,50 475,42 477,46 495,41"/>
+  <text x="505" y="45" font-size="13" font-weight="700" style="fill:var(--red)">✗ heap out of memory</text>
+  <text x="110" y="210" text-anchor="middle" font-size="12" style="fill:var(--accent)">healthy: low points flat</text>
+  <text x="300" y="210" text-anchor="middle" font-size="12" style="fill:var(--amber)">leak: each GC frees less</text>
+  <text x="460" y="210" text-anchor="middle" font-size="12" style="fill:var(--red)">thrashing</text>
+  <text x="690" y="185" text-anchor="end" font-size="11" class="t-muted">time →</text>
+</svg>
+<div class="cap">Read the low points after each GC. Flat low points are healthy. Rising low points mean a leak.</div>
+</div>
+<table>
+  <tr><th></th><th>Heap out of memory</th><th>Container OOM kill</th></tr>
+  <tr><td>Who stops the process</td><td>V8</td><td>The Linux kernel</td></tr>
+  <tr><td>Message</td><td><code>JavaScript heap out of memory</code></td><td>None from Node (<code>OOMKilled</code> in Kubernetes)</td></tr>
+  <tr><td>Exit code</td><td>134</td><td>137</td></tr>
+  <tr><td>Usual cause</td><td>Too much live JS data (a leak)</td><td>Total process memory is above the container limit</td></tr>
+</table>
+<p class="small">Set <code>--max-old-space-size</code> to about 75% of the container memory, so V8 can clean up before the kernel kills the process.</p>
+
 <h2>Classic leaks in code</h2>
+<p>A leak is always a <b>forgotten strong reference</b>: something reachable from a root still points to data that you no longer need. These are the usual places.</p>
 <div class="grid-2">
 <div><b class="bad">Unbounded cache</b>
-<pre><code>const cache = new Map();
+<pre><code>const cache = new Map();             // module-level = a root
 app.get('/user/:id', async (req, res) => {
   if (!cache.has(req.params.id))
     cache.set(req.params.id, await db.get(req.params.id));
-  res.json(cache.get(req.params.id));  // grows forever
+  res.json(cache.get(req.params.id));  // entries are never removed
 });</code></pre></div>
 <div><b class="ok">Bounded LRU with TTL</b>
 <pre><code>const { LRUCache } = require('lru-cache');
 const cache = new LRUCache({ max: 10_000, ttl: 60_000 });
-// old entries are removed → memory is bounded</code></pre></div>
+// max: at most 10,000 entries (oldest removed first)
+// ttl: an entry expires after 60 s
+// → removed entries become garbage → memory is bounded</code></pre></div>
+</div>
+<p>A <b>closure</b> is a function that uses variables of the function around it. Those variables stay alive while the closure is alive. An active timer is a root, so the timer keeps its callback alive, and the callback keeps everything it uses alive.</p>
+<div class="grid-2">
 <div><b class="bad">Closure keeps a big object</b>
 <pre><code>function handler(req) {
   const big = loadHugeReport();       // 50 MB
-  setInterval(() => {                  // never cleared
-    console.log(big.title);            // keeps all 50 MB
+  setInterval(() => {                  // never cleared = always a root
+    console.log(big.title);            // the callback uses `big` → 50 MB stays
   }, 60_000);
 }</code></pre></div>
 <div><b class="ok">Keep only what you need, clear timers</b>
 <pre><code>function handler(req) {
-  const { title } = loadHugeReport(); // 50 MB can be freed
+  const { title } = loadHugeReport(); // only the string is kept; 50 MB is garbage
   const t = setInterval(() => console.log(title), 60_000);
-  req.on('close', () => clearInterval(t));
+  req.on('close', () => clearInterval(t)); // timer gone → callback is garbage
 }</code></pre></div>
 </div>
 
 <h2>Diagnose in production</h2>
+<p>First, the words these tools use:</p>
+<table>
+  <tr><th style="width:24%">Word</th><th>Meaning</th></tr>
+  <tr><td><b>Heap snapshot</b></td><td>A file (<code>.heapsnapshot</code>) with every object in the heap and every reference between them, at one moment. Open it in Chrome DevTools → Memory.</td></tr>
+  <tr><td><b>Shallow size</b></td><td>The memory of the object itself only.</td></tr>
+  <tr><td><b>Retained size</b></td><td>The memory that would be freed if this object were removed: the object plus everything that only it keeps alive. Sort by this to find big leaks.</td></tr>
+  <tr><td><b>Retainers</b></td><td>The chain of references from a root to an object. It shows <b>why</b> the object is still live.</td></tr>
+  <tr><td><b>rss</b></td><td>All memory of the process in RAM: heap, stacks, code and memory outside the heap.</td></tr>
+  <tr><td><b>heapTotal / heapUsed</b></td><td>Heap memory V8 has reserved / heap memory that objects use now (including garbage not yet collected).</td></tr>
+  <tr><td><b>external / arrayBuffers</b></td><td>Memory outside the heap that JS objects own, mostly Buffers. <code>--max-old-space-size</code> does not limit it.</td></tr>
+</table>
 <pre><code># Heap snapshot on a signal (no restart needed)
 node --heapsnapshot-signal=SIGUSR2 server.js
 kill -USR2 &lt;pid&gt;
 
-# Write a snapshot automatically when the heap is near its limit
+# Write a snapshot automatically just before a heap-out-of-memory crash
 node --heapsnapshot-near-heap-limit=2 --max-old-space-size=1536 server.js
 
-# Sampling heap profiler (low overhead)
-node --heap-prof server.js</code></pre>
+# Log every GC: its type (Scavenge / Mark-Compact), heap size before → after, pause time
+node --trace-gc server.js</code></pre>
 <pre><code>// In code
 const v8 = require('node:v8');
-v8.writeHeapSnapshot();               // blocks while it writes: use with care
-console.log(process.memoryUsage());   // rss, heapTotal, heapUsed, external, arrayBuffers
+v8.writeHeapSnapshot();               // pauses the process while it writes: use with care
+console.log(process.memoryUsage());   // { rss, heapTotal, heapUsed, external, arrayBuffers }
 console.log(v8.getHeapStatistics().heap_size_limit / 1024 / 1024, 'MB limit');</code></pre>
 
 <h3>The 3-snapshot technique</h3>
+<p>One snapshot cannot show a leak, because you cannot see what grows. Three snapshots with the same work between them show what grows each time.</p>
 <ol>
   <li>Warm up the app. Take snapshot <b>A</b>.</li>
-  <li>Run the suspected action N times. Take snapshot <b>B</b>.</li>
+  <li>Run the suspected action N times (for example 1,000 requests). Take snapshot <b>B</b>.</li>
   <li>Run it N times again. Take snapshot <b>C</b>.</li>
-  <li>In DevTools, view C in "Comparison" or "Objects allocated between B and C". Objects that grow by about N each round are the leak.</li>
-  <li>Follow the <b>Retainers</b> panel to find which root keeps them alive.</li>
+  <li>In DevTools, open C in the "Comparison" view against B. Objects whose count grows by about N each round are the leak.</li>
+  <li>Select one of them and read its <b>Retainers</b>: the chain shows which root keeps it alive (for example <code>cache</code> → Map → your object).</li>
 </ol>
 
 <div class="callout senior"><b>Senior insight</b><p>Taking a heap snapshot pauses the process and can need as much extra memory as the heap itself. Do it on one instance taken out of the load balancer. In Kubernetes, raise the memory limit for that pod, or the snapshot itself causes an OOM kill.</p></div>
@@ -136,58 +292,120 @@ console.log(v8.getHeapStatistics().heap_size_limit / 1024 / 1024, 'MB limit');</
 
 <script>
 (function () {
-  const $ = id => document.getElementById(id);
-  let young, old, id, st;
-  function reset() { young = []; old = []; id = 0; st = { minor: 0, major: 0, promoted: 0, freed: 0 }; msg("Ready", "Allocate objects. About 70% die young (no reference).", "note"); draw(); }
-  function msg(t, p, kind = "note") { $("glog").className = "glog callout " + kind; $("glog").innerHTML = `<b>${t}</b><p>${p}</p>`; }
-  function cell(o, where) { return `<div class="obj ${o.live ? "live" : "dead"} ${o.fresh ? "new" : ""}" data-w="${where}" data-id="${o.id}" title="click to toggle reference"><span>#${o.id}</span><span>${where === "y" ? "age " + o.age : "old"}</span></div>`; }
-  function draw() {
-    $("young").innerHTML = young.map(o => cell(o, "y")).join("");
-    $("old").innerHTML = old.map(o => cell(o, "o")).join("");
-    $("yc").textContent = `${young.length}/8`; $("oc").textContent = `${old.length}/24`;
-    $("s1").textContent = st.minor; $("s2").textContent = st.major; $("s3").textContent = st.promoted; $("s4").textContent = st.freed;
-    young.concat(old).forEach(o => (o.fresh = false));
-  }
-  function scavenge(auto) {
-    st.minor++;
-    const dead = young.filter(o => !o.live).length;
-    const promote = young.filter(o => o.live && o.age >= 1);
-    const stay = young.filter(o => o.live && o.age < 1);
-    stay.forEach(o => o.age++);
-    st.freed += dead; st.promoted += promote.length;
-    old.push(...promote);
-    young = stay;
-    msg(`${auto ? "Young space full → automatic " : ""}Scavenge`, `Freed <b>${dead}</b> dead objects (no cost for them). Copied <b>${stay.length}</b> live objects to to-space (age +1). Promoted <b>${promote.length}</b> to old space.`, "note");
-    if (old.length > 24) oom();
-  }
-  function oom() {
-    msg("FATAL ERROR: Reached heap limit — JavaScript heap out of memory", "Old space is full of <b>live</b> objects. GC cannot free reachable objects. The process crashes. This is what a leak looks like.", "danger");
-    old = old.slice(0, 24);
-  }
-  function alloc(n) {
-    for (let k = 0; k < n; k++) {
-      if (young.length >= 8) scavenge(true);
-      young.push({ id: ++id, age: 0, live: $("leak").checked || Math.random() < 0.3, fresh: true });
+  const L = (n, a) => ({ n, s: "L", a }), D = n => ({ n, s: "D" }), M = (n, a) => ({ n, s: "M", a }), G = n => ({ n, s: "G" }), F = () => ({ n: "free", s: "F" });
+
+  const SC = [
+    {
+      name: "1. Minor GC: semi-space and promotion",
+      code: [
+        "const cache = [];",
+        "function handle(id) {",
+        "  const temp = { id };",
+        "  const result = { id, ok: true };",
+        "  if (id % 3 === 0) cache.push(result);",
+        "  return result.ok;",
+        "}",
+        "for (let id = 1; id <= 7; id++) handle(id);"
+      ],
+      steps: [
+        { l: 1, act: "A", A: [L("cache")], B: [], O: [], r: ["cache → the array"], n: "<code>cache</code> is a module-level variable, so it is a <b>root</b>. The empty array goes into half A. Half A is the active half (from-space): all new objects go there." },
+        { l: 3, act: "A", A: [L("cache"), L("t1")], B: [], O: [], r: ["cache → array", "handle(1).temp → t1"], n: "<code>handle(1)</code> runs. It creates <code>t1</code>. The local variable <code>temp</code> points to it, so <code>t1</code> is <b>live</b>." },
+        { l: 4, act: "A", A: [L("cache"), L("t1"), L("r1")], B: [], O: [], r: ["cache → array", "handle(1).temp → t1", "handle(1).result → r1"], n: "It creates <code>r1</code>. The local variable <code>result</code> points to it, so <code>r1</code> is live too." },
+        { l: 6, act: "A", A: [L("cache"), D("t1"), D("r1")], B: [], O: [], r: ["cache → array"], n: "<code>handle(1)</code> returns. Its local variables are gone, so nothing points to <code>t1</code> or <code>r1</code>. They are <b>garbage</b>. V8 does nothing yet: they just sit there." },
+        { l: 8, act: "A", A: [L("cache"), D("t1"), D("r1"), D("t2"), D("r2")], B: [], O: [], r: ["cache → array"], n: "<code>handle(2)</code> runs and returns in the same way. <code>t2</code> and <code>r2</code> become garbage." },
+        { l: 4, act: "A", A: [L("cache"), D("t1"), D("r1"), D("t2"), D("r2"), L("t3"), L("r3")], B: [], O: [], r: ["cache → array", "handle(3).temp → t3", "handle(3).result → r3"], n: "<code>handle(3)</code> creates <code>t3</code> and <code>r3</code>. Both are live while the function runs." },
+        { l: 5, act: "A", A: [L("cache"), D("t1"), D("r1"), D("t2"), D("r2"), L("t3"), L("r3")], B: [], O: [], r: ["cache → array → r3", "handle(3).temp → t3", "handle(3).result → r3"], n: "3 % 3 === 0, so <code>cache.push(result)</code> runs. Now there is a second path to <code>r3</code>: root <code>cache</code> → array → <code>r3</code>." },
+        { l: 6, act: "A", A: [L("cache"), D("t1"), D("r1"), D("t2"), D("r2"), D("t3"), L("r3")], B: [], O: [], r: ["cache → array → r3"], n: "<code>handle(3)</code> returns. <code>t3</code> is garbage. <code>r3</code> is still <b>live</b>, because <code>cache</code> still reaches it. Live does not mean \"its function is running\"." },
+        { l: 3, act: "A", A: [L("cache"), D("t1"), D("r1"), D("t2"), D("r2"), D("t3"), L("r3"), L("t4")], B: [], O: [], r: ["cache → array → r3", "handle(4).temp → t4"], n: "<code>handle(4)</code> creates <code>t4</code>. Half A has 8 slots, and all 8 are now used." },
+        { l: 4, act: "A", A: [M("cache"), D("t1"), D("r1"), D("t2"), D("r2"), D("t3"), M("r3"), M("t4")], B: [], O: [], r: ["cache → array → r3", "handle(4).temp → t4"], n: "Line 4 needs room for <code>r4</code>, but half A is full. <b>A Scavenge (minor GC) starts.</b> Step 1, find: V8 starts at the roots and follows the arrows. It finds 3 live objects: <code>cache</code>, <code>r3</code> and <code>t4</code>. It never looks at the 5 garbage objects." },
+        { l: 4, act: "A", A: [G("cache"), D("t1"), D("r1"), D("t2"), D("r2"), D("t3"), G("r3"), G("t4")], B: [L("cache", "age 1"), L("r3", "age 1"), L("t4", "age 1")], O: [], r: ["cache → array → r3", "handle(4).temp → t4"], n: "Steps 2 and 3, copy and update: V8 <b>copies</b> the 3 live objects into half B, next to each other, and changes the references to point to the copies. Each copy now has <b>age 1</b>: it survived 1 Scavenge." },
+        { l: 4, act: "B", A: [], B: [L("cache", "age 1"), L("r3", "age 1"), L("t4", "age 1"), L("r4")], O: [], r: ["cache → array → r3", "handle(4).temp → t4", "handle(4).result → r4"], n: "Step 4, swap: half A is now free in one step. The 5 garbage objects are gone, and V8 never touched them. <b>Half B is now the active half.</b> <code>r4</code> goes into half B." },
+        { l: 6, act: "B", A: [], B: [L("cache", "age 1"), L("r3", "age 1"), D("t4"), D("r4")], O: [], r: ["cache → array → r3"], n: "<code>handle(4)</code> returns. <code>t4</code> and <code>r4</code> become garbage." },
+        { l: 8, act: "B", A: [], B: [L("cache", "age 1"), L("r3", "age 1"), D("t4"), D("r4"), D("t5"), D("r5")], O: [], r: ["cache → array → r3"], n: "<code>handle(5)</code> runs and returns. <code>t5</code> and <code>r5</code> are garbage." },
+        { l: 6, act: "B", A: [], B: [L("cache", "age 1"), L("r3", "age 1"), D("t4"), D("r4"), D("t5"), D("r5"), D("t6"), L("r6")], O: [], r: ["cache → array → r3, r6"], n: "<code>handle(6)</code>: 6 % 3 === 0, so <code>r6</code> goes into <code>cache</code> and stays live. <code>t6</code> is garbage. Half B is now full." },
+        { l: 3, act: "B", A: [], B: [M("cache", "age 1"), M("r3", "age 1"), D("t4"), D("r4"), D("t5"), D("r5"), D("t6"), M("r6")], O: [], r: ["cache → array → r3, r6"], n: "<code>handle(7)</code> needs room for <code>temp</code>. Half B is full, so <b>a second Scavenge</b> starts. V8 finds the live objects: <code>cache</code>, <code>r3</code> and <code>r6</code>." },
+        { l: 3, act: "A", A: [L("r6", "age 1"), L("t7")], B: [], O: [L("cache", "age 2"), L("r3", "age 2")], r: ["cache → array → r3, r6", "handle(7).temp → t7"], n: "<code>cache</code> and <code>r3</code> survived for the <b>second</b> time, so V8 <b>promotes</b> them: it moves them to old space and stops copying them. <code>r6</code> survived only once, so it is copied to half A. Half A is active again. <code>t7</code> goes there." },
+        { l: 0, act: "A", A: [L("r6", "age 1"), L("t7")], B: [], O: [L("cache", "age 2"), L("r3", "age 2")], r: ["cache → array → r3, r6"], n: "<b>Summary.</b> 16 objects were created. 11 died young, and V8 freed them without touching them. Only live objects were copied. Objects that keep surviving move to old space. <code>r3</code> and <code>r6</code> stay until the program ends, because <code>cache</code> never lets go of them. See scenario 2 for how old space is cleaned." }
+      ]
+    },
+    {
+      name: "2. Major GC: cleaning old space",
+      code: [
+        "const cache = [];",
+        "function remember(id) {",
+        "  cache.push({ id });      // kept for a while",
+        "}",
+        "// remember(1) … remember(5) ran long ago",
+        "",
+        "cache.length = 0;          // forget all entries",
+        "remember(6);"
+      ],
+      steps: [
+        { l: 5, act: "A", A: [], B: [], O: [L("cache"), L("o1"), L("o2"), L("o3"), L("o4"), L("o5")], r: ["cache → array → o1 … o5"], n: "Some time ago, <code>remember(1)</code> to <code>remember(5)</code> ran. Their objects survived 2 Scavenges, so V8 promoted them to <b>old space</b>. They are live: <code>cache</code> reaches them." },
+        { l: 7, act: "A", A: [], B: [], O: [L("cache"), D("o1"), D("o2"), D("o3"), D("o4"), D("o5")], r: ["cache → array (empty)"], n: "<code>cache.length = 0</code> removes the array's references. Now nothing reaches <code>o1</code>–<code>o5</code>: they are <b>garbage</b>. But they still use memory in old space." },
+        { l: 8, act: "A", A: [L("o6")], B: [], O: [L("cache"), D("o1"), D("o2"), D("o3"), D("o4"), D("o5")], r: ["cache → array → o6"], n: "<code>remember(6)</code> creates <code>o6</code> in new space. A Scavenge can clean new space, but <b>a Scavenge never looks at old space</b>. So <code>o1</code>–<code>o5</code> stay where they are." },
+        { l: 0, act: "A", A: [L("o6")], B: [], O: [M("cache"), D("o1"), D("o2"), D("o3"), D("o4"), D("o5")], r: ["cache → array → o6"], n: "Old space reaches its current limit, so <b>a major GC (Mark-Sweep-Compact) starts</b>. Phase 1, <b>Mark</b>: V8 starts at the roots and marks every object it reaches. In old space it reaches only <code>cache</code>." },
+        { l: 0, act: "A", A: [L("o6")], B: [], O: [L("cache"), F(), F(), F(), F(), F()], r: ["cache → array → o6"], n: "Phase 2, <b>Sweep</b>: V8 frees the memory of every unmarked object. <code>o1</code>–<code>o5</code> are gone, but they leave <b>holes</b> between live objects." },
+        { l: 0, act: "A", A: [L("o6")], B: [], O: [L("cache")], r: ["cache → array → o6"], n: "Phase 3, <b>Compact</b>: V8 moves live objects together, so the free memory becomes one large block. Now big objects fit again." },
+        { l: 0, act: "A", A: [L("o6")], B: [], O: [L("cache")], r: ["cache → array → o6"], n: "<b>Summary.</b> Old objects are not kept forever. They stay only while something reaches them. When they become garbage, the next <b>major GC</b> frees them. A Scavenge cannot, because it cleans new space only." }
+      ]
+    },
+    {
+      name: "3. Leak: old space fills up",
+      oldCap: 8,
+      code: [
+        "const cache = [];",
+        "app.get('/user/:id', (req, res) => {",
+        "  const user = { id: req.params.id };",
+        "  cache.push(user);        // added, never removed",
+        "  res.json(user);",
+        "});"
+      ],
+      steps: [
+        { l: 1, act: "A", A: [L("cache")], B: [], O: [], r: ["cache → the array"], n: "<code>cache</code> is a module-level variable: a <b>root</b> for the whole life of the server." },
+        { l: 4, act: "A", A: [L("cache"), L("u1"), L("u2"), L("u3")], B: [], O: [], r: ["cache → array → u1, u2, u3"], n: "Requests 1–3 arrive. Each one pushes its <code>user</code> into <code>cache</code>. The response is sent, but each user stays <b>live</b>, because <code>cache</code> still reaches it." },
+        { l: 3, act: "A", A: [M("cache"), M("u1"), M("u2"), M("u3")], B: [], O: [], r: ["cache → array → u1, u2, u3"], n: "A Scavenge runs. It finds that <b>every</b> object is live, so it frees nothing. It has to copy all of them. The generational hypothesis does not hold here: these objects do not die young." },
+        { l: 4, act: "A", A: [L("u4"), L("u5")], B: [], O: [L("cache"), L("u1"), L("u2"), L("u3")], r: ["cache → array → u1 … u5"], n: "After their second Scavenge, all of them are <b>promoted</b> to old space. New users keep arriving. (Some Scavenges are skipped in this view.)" },
+        { l: 4, act: "A", A: [L("u8"), L("u9"), L("u10")], B: [], O: [L("cache"), L("u1"), L("u2"), L("u3"), L("u4"), L("u5"), L("u6"), L("u7")], r: ["cache → array → u1 … u10"], n: "More requests. Old space grows by one user per request, and it is now at its limit." },
+        { l: 0, act: "A", A: [L("u8"), L("u9"), L("u10")], B: [], O: [M("cache"), M("u1"), M("u2"), M("u3"), M("u4"), M("u5"), M("u6"), M("u7")], r: ["cache → array → u1 … u10"], n: "A <b>major GC</b> starts. Mark: <code>cache</code> reaches every user, so every object is marked live. Sweep: <b>0 objects freed</b>. The GC cannot free reachable objects." },
+        { l: 0, act: "A", A: [L("u8"), L("u9"), L("u10")], B: [], O: [M("cache"), M("u1"), M("u2"), M("u3"), M("u4"), M("u5"), M("u6"), M("u7")], r: ["cache → array → u1 … u10"], n: "<b>GC thrashing</b>: V8 runs major GCs again and again, but each one frees almost nothing. Each GC pauses the event loop, so every request becomes slow." },
+        { l: 0, act: "A", oom: true, A: [L("u8"), L("u9"), L("u10")], B: [], O: [L("cache"), L("u1"), L("u2"), L("u3"), L("u4"), L("u5"), L("u6"), L("u7")], r: ["cache → array → u1 … u10"], n: "<b>FATAL ERROR: Ineffective mark-compacts near heap limit — JavaScript heap out of memory.</b> The next promotion has no room. V8 stops the process (exit code 134). <code>try/catch</code> cannot catch this." },
+        { l: 4, act: "A", A: [], B: [], O: [], r: [], n: "<b>Fix:</b> make the old entries unreachable. For example, use <code>new LRUCache({ max: 1000, ttl: 60_000 })</code> instead of an array. Removed entries become garbage, and the major GC can free them. Memory stays bounded." }
+      ]
     }
-    draw();
+  ];
+
+  const $ = id => document.getElementById(id);
+  let sc = 0, i = 0;
+  function cells(arr, cap) {
+    let h = arr.map(c => `<div class="gc-c ${c.s}">${c.n}${c.a ? `<small>${c.a}</small>` : ""}</div>`).join("");
+    for (let k = arr.length; k < cap; k++) h += '<div class="gc-c E"></div>';
+    return h;
   }
-  $("al1").onclick = () => alloc(1);
-  $("al4").onclick = () => alloc(4);
-  $("sc").onclick = () => { scavenge(false); draw(); };
-  $("ms").onclick = () => {
-    st.major++;
-    const dead = old.filter(o => !o.live).length;
-    old = old.filter(o => o.live); st.freed += dead;
-    msg("Mark-Sweep-Compact", dead ? `Marked live objects from the roots. Swept <b>${dead}</b> dead objects from old space. Compacted the rest.` : `Freed <b>0</b> objects. Every old object is still reachable. ${$("leak").checked ? "The global array holds them all: a leak." : ""}`, dead ? "note" : "warn");
-    draw();
-  };
-  $("rs").onclick = reset;
-  document.querySelector(".heap").addEventListener("click", e => {
-    const el = e.target.closest(".obj"); if (!el) return;
-    const arr = el.dataset.w === "y" ? young : old;
-    const o = arr.find(x => x.id === +el.dataset.id); o.live = !o.live; draw();
-  });
-  reset();
+  function draw() {
+    const S = SC[sc], s = S.steps[i];
+    $("gc-code").innerHTML = S.code.map((c, k) => `<div class="ln ${s.l === k + 1 ? "cur" : ""}"><i>${k + 1}</i><span>${IP.highlight(c)}</span></div>`).join("");
+    $("gc-roots").innerHTML = s.r.length ? s.r.map(x => `<div>${IP.esc(x)}</div>`).join("") : '<div class="muted">—</div>';
+    $("gc-A").innerHTML = cells(s.A, 8);
+    $("gc-B").innerHTML = cells(s.B, 8);
+    $("gc-O").innerHTML = cells(s.O, 8);
+    $("gc-spA").classList.toggle("act", s.act === "A");
+    $("gc-spB").classList.toggle("act", s.act === "B");
+    $("gc-tagA").textContent = s.act === "A" ? "active (from-space)" : "empty (to-space)";
+    $("gc-tagB").textContent = s.act === "B" ? "active (from-space)" : "empty (to-space)";
+    $("gc-tagO").textContent = S.oldCap ? `${s.O.length} / ${S.oldCap} (limit)` : "long-lived objects";
+    $("gc-note").innerHTML = s.n;
+    $("gc-note").classList.toggle("oom", !!s.oom);
+    $("gc-cnt").textContent = `step ${i + 1} / ${S.steps.length}`;
+    $("gc-prev").disabled = i === 0;
+    $("gc-next").disabled = i === S.steps.length - 1;
+  }
+  $("gc-sc").innerHTML = SC.map((s, k) => `<option value="${k}">${s.name}</option>`).join("");
+  $("gc-sc").onchange = e => { sc = +e.target.value; i = 0; draw(); };
+  $("gc-next").onclick = () => { if (i < SC[sc].steps.length - 1) { i++; draw(); } };
+  $("gc-prev").onclick = () => { if (i > 0) { i--; draw(); } };
+  $("gc-reset").onclick = () => { i = 0; draw(); };
+  draw();
 })();
 </script>
 </body>

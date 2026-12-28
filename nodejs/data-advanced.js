@@ -65,10 +65,10 @@ Object.assign(IP.data, {
   "memory": {
     time: "20 min",
     keywords: "v8 heap new space old space scavenge mark sweep compact orinoco max-old-space-size heap snapshot leak closure cache listener rss heapused external weakmap weakref out of memory",
-    tldr: `<p>V8 splits the heap into <b>generations</b>. New objects go to the <b>young generation</b> (new space). Most die young.</p>
-      <p><b>Minor GC</b> (Scavenge) is fast and frequent. It copies live objects. Objects that survive twice move to the <b>old generation</b>.</p>
-      <p><b>Major GC</b> (Mark-Sweep-Compact) cleans old space. It is mostly concurrent and incremental, but it can still pause.</p>
-      <p>A <b>leak</b> = objects stay reachable from a root, so GC cannot free them.</p>`,
+    tldr: `<p>An object is <b>live</b> while a variable (a <b>root</b>, or something a root points to) still reaches it. Otherwise it is <b>garbage</b>, and the GC frees it.</p>
+      <p>New objects go to a small area (<b>new space</b>). Most die young. The <b>minor GC (Scavenge)</b> copies only the few live ones to the other half of new space and frees the rest in one step.</p>
+      <p>Objects that survive 2 Scavenges move to a large area (<b>old space</b>). The <b>major GC (Mark-Sweep-Compact)</b> cleans it: it is slower and pauses the event loop a little.</p>
+      <p>A <b>leak</b> = data you no longer need is still reachable, so no GC can free it.</p>`,
     gotchas: [
       `GC frees only <b>unreachable</b> objects. A forgotten reference in a global Map is a leak, even if you never use it again.`,
       `<code>heapUsed</code> is small but RSS is large? Look at <code>external</code> / <code>arrayBuffers</code> (Buffers) or native memory.`,
