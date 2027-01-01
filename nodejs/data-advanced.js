@@ -195,18 +195,24 @@ console.log(Number(process.hrtime.bigint() - t0) / 1e6, 'ms');</code></pre>` }
 
   /* ===================== 16 ===================== */
   "express": {
-    time: "15 min",
-    keywords: "express middleware next error handler router app.use order body parser express 5 async errors headers sent fastify koa onion",
-    tldr: `<p>Express is a list of <b>middleware</b> functions <code>(req, res, next)</code>. Express runs them <b>in registration order</b>.</p>
-      <p>Each middleware must either <b>send a response</b> or call <code>next()</code>. If it does neither, the request hangs.</p>
-      <p><code>next(err)</code> skips normal middleware and goes to <b>error middleware</b> <code>(err, req, res, next)</code> — 4 arguments.</p>`,
+    time: "25 min",
+    keywords: "express middleware next error handler router app.use order body parser express 5 async errors headers sent fastify koa onion req res params query trust proxy keepalive 502 graceful shutdown validation zod supertest res.locals",
+    tldr: `<p><b>Express</b> is a small framework on top of Node's <code>http</code> module. For each request, Node creates a request object (<code>req</code>) and a response object (<code>res</code>).</p>
+      <p>A <b>middleware</b> is a function <code>(req, res, next)</code>. Express keeps all middleware and routes in one list and runs the matching ones <b>in the order you registered them</b>, with the same <code>req</code> and <code>res</code>.</p>
+      <p>Each middleware must either <b>send a response</b> (<code>res.json()</code>) or call <code>next()</code> to run the next one. If it does neither, the request hangs.</p>
+      <p><code>next(err)</code> (or a throw) skips normal middleware and goes to the <b>error middleware</b>: a function with 4 parameters <code>(err, req, res, next)</code>, registered last.</p>`,
     gotchas: [
       `Error middleware must have <b>4 parameters</b>. With 3, Express treats it as normal middleware.`,
       `Register error middleware <b>last</b>, after all routes.`,
       `Express 4 does <b>not</b> catch rejected promises in async handlers → unhandled rejection. Wrap handlers or use Express 5.`,
       `<code>ERR_HTTP_HEADERS_SENT</code> ("Cannot set headers after they are sent"): you sent two responses. Usually a missing <code>return</code> before <code>res.send</code>.`,
       `<code>express.json()</code> has a 100 KB body limit by default. Set it explicitly.`,
-      `Express 5 changed path syntax: a wildcard needs a name, for example <code>/*splat</code>. Optional segments use braces <code>/{:id}</code>.`
+      `Express 5 changed path syntax: a wildcard needs a name, for example <code>/*splat</code>. Optional segments use braces <code>/{:id}</code>.`,
+      `Route order: Express uses the first match. Put <code>/users/me</code> <b>before</b> <code>/users/:id</code>, or <code>me</code> becomes the id.`,
+      `<code>req.params</code> and <code>req.query</code> values are <b>strings</b>. <code>req.params.id === 42</code> is always false.`,
+      `Never keep per-request data in a module-level variable. Concurrent requests overwrite it. Use <code>req</code>, <code>res.locals</code> or <code>AsyncLocalStorage</code>.`,
+      `Behind a load balancer, <code>req.ip</code> is the load balancer's IP until you set <code>app.set('trust proxy', 1)</code>.`,
+      `Random 502s behind a load balancer: Node's <code>keepAliveTimeout</code> (5 s) is shorter than the load balancer's idle timeout. Set it higher.`
     ],
     qa: [
       { q: "What is middleware in Express? How does the chain work?",
@@ -244,7 +250,23 @@ app.get('/user/:id', wrap(async (req, res) => {
           <li>Security middleware: <code>helmet</code>, CORS allow-list, rate limit, body size limits.</li>
           <li>Request ID + structured logging (pino), tracing (OpenTelemetry).</li>
           <li>Health and readiness endpoints. Graceful shutdown.</li>
-          <li>Config from environment, validated at startup.</li></ul>` }
+          <li>Config from environment, validated at startup.</li></ul>` },
+      { q: "How do you pass data from one middleware to the next?",
+        a: `<p>Put it on <code>req</code> (for example <code>req.user</code>) or on <code>res.locals</code>. Both objects exist once per request, so requests cannot see each other's data.</p>
+          <p>Do <b>not</b> use a module-level variable: Node handles many requests at the same time, and one request overwrites the value of another. To read request data deep in other code (a request ID in the logger), use <code>AsyncLocalStorage</code>.</p>` },
+      { q: "What does app.set('trust proxy') do?",
+        a: `<p>Behind a load balancer or nginx, the TCP connection comes from the proxy, so <code>req.ip</code> and <code>req.protocol</code> describe the proxy. With <code>trust proxy</code>, Express reads them from the <code>X-Forwarded-For</code> and <code>X-Forwarded-Proto</code> headers.</p>
+          <p>Set the number of proxies (<code>1</code>), not <code>true</code>. With <code>true</code>, a client can send a fake <code>X-Forwarded-For</code> and get past IP-based rate limits.</p>` },
+      { q: "Clients get random 502 errors behind an AWS load balancer. Why?",
+        a: `<p>Node closes idle keep-alive connections after <code>keepAliveTimeout</code> (5 s by default). The load balancer keeps idle connections for 60 s. It sometimes sends a request on a connection that Node has just closed, and returns 502.</p>
+          <pre><code>server.keepAliveTimeout = 65_000;  // higher than the load balancer's idle timeout
+server.headersTimeout  = 66_000;  // a little higher than keepAliveTimeout</code></pre>` },
+      { q: "How do you shut down an Express server gracefully?",
+        a: `<pre><code>process.on('SIGTERM', () => {
+  server.close(() => process.exit(0));                 // no new connections; finish current ones
+  setTimeout(() => process.exit(1), 10_000).unref();   // force exit after 10 s
+});</code></pre>
+          <p>Kubernetes sends SIGTERM, waits (30 s by default), then kills the process. Also make the readiness check fail first, so the load balancer stops sending new requests. Close DB pools after the server closes.</p>` }
     ],
     revision: [
       `Middleware <code>(req, res, next)</code>, runs in registration order.`,
@@ -252,7 +274,10 @@ app.get('/user/:id', wrap(async (req, res) => {
       `<code>next(err)</code> → jumps to error middleware with <b>4 args</b>, registered <b>last</b>.`,
       `Express 4: wrap async handlers. Express 5: async errors handled.`,
       `Headers already sent = two responses → missing <code>return</code>.`,
-      `Fastify = schemas + speed. Koa = onion <code>await next()</code>.`
+      `Fastify = schemas + speed. Koa = onion <code>await next()</code>.`,
+      `Fixed paths before <code>/:id</code>. Params and query are strings.`,
+      `Per-request data on <code>req</code> / <code>res.locals</code>, never in module variables.`,
+      `Production: <code>trust proxy</code>, helmet, CORS allow-list, body + rate limits, keepAliveTimeout &gt; LB idle, SIGTERM → <code>server.close()</code>.`
     ]
   },
 
