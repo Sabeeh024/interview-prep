@@ -32,36 +32,8 @@
 <div class="layout"><aside class="sidebar" id="sidebar"></aside>
 <main class="main"><div class="content">
 
-<h2 id="terms">Terms you need first</h2>
-<p class="full">Read these before the rest of the page. Every later section uses them.</p>
-<h3>HTTP basics</h3>
-<table>
-  <tr><th style="width:24%">Term</th><th>Meaning</th></tr>
-  <tr><td><b>HTTP request</b></td><td>The message a client sends to the server. It has a <b>method</b> (GET, POST, PUT, PATCH, DELETE), a <b>path</b> (<code>/api/users</code>), <b>headers</b>, and sometimes a <b>body</b>.</td></tr>
-  <tr><td><b>HTTP response</b></td><td>The message the server sends back. It has a <b>status code</b>, headers and a body.</td></tr>
-  <tr><td><b>Status code</b></td><td>A 3-digit number in the response. 2xx = success, 3xx = redirect, 4xx = client error (bad input, no login), 5xx = server error (a bug, the DB is down).</td></tr>
-  <tr><td><b>Headers</b></td><td>Key-value pairs with extra data, for example <code>Content-Type: application/json</code> or <code>Authorization: Bearer &lt;token&gt;</code>.</td></tr>
-  <tr><td><b>Route parameter</b></td><td>A named part of the path. Pattern <code>/users/:id</code> + URL <code>/users/42</code> → <code>req.params.id === '42'</code>. It is always a <b>string</b>.</td></tr>
-  <tr><td><b>Query string</b></td><td>The part of the URL after <code>?</code>. <code>/users?page=2</code> → <code>req.query.page === '2'</code>.</td></tr>
-  <tr><td><b>Request body</b></td><td>The data a client sends with POST, PUT or PATCH, for example JSON. Express does <b>not</b> read it unless a body parser runs.</td></tr>
-</table>
-<h3>Express</h3>
-<table>
-  <tr><th style="width:24%">Term</th><th>Meaning</th></tr>
-  <tr><td><b>Express</b></td><td>A small framework on top of Node's <code>http</code> module. It adds routing, middleware and helpers such as <code>res.json()</code>.</td></tr>
-  <tr><td><b><code>req</code></b></td><td>The request object. Node creates it. Express adds fields such as <code>req.params</code>, <code>req.query</code> and <code>req.body</code>.</td></tr>
-  <tr><td><b><code>res</code></b></td><td>The response object. You use it to send the response: <code>res.status(404)</code>, <code>res.json(data)</code>, <code>res.send(text)</code>.</td></tr>
-  <tr><td><b>Middleware</b></td><td>A function <code>(req, res, next)</code>. Express calls it for each request that matches. It can read or change <code>req</code> and <code>res</code>, send a response, or pass control to the next function.</td></tr>
-  <tr><td><b><code>next</code></b></td><td>A function that Express gives to each middleware. <code>next()</code> = run the next matching middleware. <code>next(err)</code> = jump to the error middleware.</td></tr>
-  <tr><td><b>Middleware stack (chain)</b></td><td>The list of all middleware and routes, in the order you registered them with <code>app.use()</code>, <code>app.get()</code> and the others. Express walks this list from top to bottom for each request.</td></tr>
-  <tr><td><b>Route</b></td><td>A method + a path pattern, for example <code>GET /users/:id</code>, with one or more functions for it.</td></tr>
-  <tr><td><b>Route handler</b></td><td>The last function of a route. It usually sends the response.</td></tr>
-  <tr><td><b>Error middleware</b></td><td>Middleware with <b>4 parameters</b> <code>(err, req, res, next)</code>. Express calls it only after <code>next(err)</code> or a throw.</td></tr>
-  <tr><td><b>Body parser</b></td><td>Middleware that reads the request body and puts the result in <code>req.body</code>. <code>express.json()</code> parses JSON. <code>express.urlencoded()</code> parses HTML form data.</td></tr>
-  <tr><td><b>Router</b></td><td>A mini app with its own middleware and routes: <code>express.Router()</code>. You use it to put each group of routes in its own file.</td></tr>
-  <tr><td><b>Mount path</b></td><td>The path prefix where you attach a router or middleware. In <code>app.use('/api', router)</code>, <code>/api</code> is the mount path.</td></tr>
-  <tr><td><b>Headers sent</b></td><td>When the first byte of the response goes out, the status and headers are fixed. A second <code>res.send()</code> then throws <code>ERR_HTTP_HEADERS_SENT</code>.</td></tr>
-</table>
+<h2 id="express">Express</h2>
+<p>A small framework on top of Node's <code>http</code> module. It adds routing, middleware and helpers such as <code>res.json()</code>.</p>
 
 <h2>What happens to one request</h2>
 <div class="figure">
@@ -171,30 +143,6 @@ app.use('/api/users', require('./routes/users'));   // mount path: /api/users</c
   <tr><td>Path match</td><td>Prefix: <code>/api</code>, <code>/api/users</code>, <code>/api/x/y</code></td><td>Exact pattern: <code>/api</code> only</td></tr>
   <tr><td><code>req.url</code> inside <code>fn</code></td><td>Prefix removed: <code>/users</code> (full path is in <code>req.originalUrl</code>)</td><td>Not changed</td></tr>
 </table>
-<div class="callout warn"><b>Order matters</b><p>Express uses the <b>first</b> route that matches. If <code>/:id</code> comes before <code>/me</code>, the URL <code>/me</code> matches <code>/:id</code> with <code>id = 'me'</code>. Put fixed paths before parameter paths.</p></div>
-
-<h2>req and res: the parts you use most</h2>
-<table>
-  <tr><th><code>req</code></th><th>Value for <code>POST /users/42?x=1</code></th></tr>
-  <tr><td><code>req.method</code></td><td><code>'POST'</code></td></tr>
-  <tr><td><code>req.params</code></td><td><code>{ id: '42' }</code> (strings)</td></tr>
-  <tr><td><code>req.query</code></td><td><code>{ x: '1' }</code> (strings)</td></tr>
-  <tr><td><code>req.body</code></td><td>Parsed body (needs a body parser)</td></tr>
-  <tr><td><code>req.get('Authorization')</code></td><td>A request header</td></tr>
-  <tr><td><code>req.ip</code></td><td>Client IP (correct behind a proxy only with <code>trust proxy</code>)</td></tr>
-  <tr><td><code>req.originalUrl</code></td><td><code>'/users/42?x=1'</code></td></tr>
-</table>
-<table>
-  <tr><th><code>res</code></th><th>What it does</th></tr>
-  <tr><td><code>res.status(201)</code></td><td>Sets the status. Sends nothing. You can chain it.</td></tr>
-  <tr><td><code>res.json(obj)</code></td><td>Sends JSON and sets <code>Content-Type</code></td></tr>
-  <tr><td><code>res.send(x)</code></td><td>Sends a string, Buffer or object</td></tr>
-  <tr><td><code>res.sendStatus(204)</code></td><td>Sends only the status</td></tr>
-  <tr><td><code>res.set(name, value)</code></td><td>Sets a response header</td></tr>
-  <tr><td><code>res.redirect(302, url)</code></td><td>Sends a redirect</td></tr>
-  <tr><td><code>res.headersSent</code></td><td><code>true</code> after the response started</td></tr>
-</table>
-
 <h2>Pass data between middleware</h2>
 <pre><code>function auth(req, res, next) {
   req.user = verifyToken(req.get('Authorization'));  // attach to req
@@ -236,20 +184,6 @@ app.use((err, req, res, next) => {            // last
   <li>The <code>throw</code> in an async handler reaches this handler in <b>Express 5</b>. In Express 4, wrap the handler (see the Q&amp;A).</li>
 </ul>
 
-<h2>Validate input at the edge</h2>
-<p>The <b>edge</b> is the first place where outside data enters your code. <code>req.body</code>, <code>req.query</code> and <code>req.params</code> come from the client, so you cannot trust them.</p>
-<pre><code>const { z } = require('zod');
-const CreateUser = z.object({ email: z.string().email(), age: z.number().int().min(13) });
-
-const validate = schema => (req, res, next) => {
-  const r = schema.safeParse(req.body);
-  if (!r.success) return res.status(400).json({ error: 'INVALID_BODY', details: r.error.issues });
-  req.body = r.data;     // only the known fields; extra fields are removed
-  next();
-};
-
-app.post('/users', validate(CreateUser), createUser);</code></pre>
-
 <h2>Production settings</h2>
 <table>
   <tr><th style="width:28%">Setting</th><th>Why</th></tr>
@@ -280,39 +214,6 @@ const app = require('./app');
 test('GET /api/users needs a token', async () => {
   await request(app).get('/api/users').expect(401);
 });</code></pre>
-
-<h2>Koa-style "onion" vs Express "line"</h2>
-<p class="small"><b>Koa</b> is another Node framework, made by the team that made Express. Its middleware uses <code>async</code> and <code>await next()</code>.</p>
-<div class="figure">
-<svg viewBox="0 0 700 190" role="img" aria-label="Express linear chain vs Koa onion">
-  <defs><marker id="a16" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 Z" style="fill:var(--muted)"/></marker></defs>
-  <text x="170" y="20" text-anchor="middle" font-weight="700">Express: a line</text>
-  <rect class="box-blue" x="20" y="40" width="80" height="40" rx="6"/><text x="60" y="65" text-anchor="middle" font-size="12">mw 1</text>
-  <rect class="box-blue" x="130" y="40" width="80" height="40" rx="6"/><text x="170" y="65" text-anchor="middle" font-size="12">mw 2</text>
-  <rect class="box-accent" x="240" y="40" width="80" height="40" rx="6"/><text x="280" y="65" text-anchor="middle" font-size="12">handler</text>
-  <path class="line" d="M100,60 L128,60" marker-end="url(#a16)"/><path class="line" d="M210,60 L238,60" marker-end="url(#a16)"/>
-  <text x="170" y="110" text-anchor="middle" font-size="12" class="t-muted">next() goes forward. "After" logic</text>
-  <text x="170" y="126" text-anchor="middle" font-size="12" class="t-muted">needs res.on('finish').</text>
-  <text x="520" y="20" text-anchor="middle" font-weight="700">Koa: an onion</text>
-  <rect class="box-blue" x="380" y="32" width="280" height="150" rx="14"/><text x="395" y="52" font-size="12">mw 1 (before)</text><text x="395" y="174" font-size="12">mw 1 (after)</text>
-  <rect class="box-purple" x="410" y="62" width="220" height="90" rx="12"/><text x="425" y="80" font-size="12">mw 2 (before)</text><text x="425" y="146" font-size="12">mw 2 (after)</text>
-  <rect class="box-accent" x="460" y="90" width="120" height="34" rx="8"/><text x="520" y="112" text-anchor="middle" font-size="12">handler</text>
-  <text x="520" y="200" text-anchor="middle" font-size="11" class="t-muted"></text>
-</svg>
-<div class="cap">Koa: <code>await next()</code> runs the inner layers, then control comes back. Good for timing and error wrapping.</div>
-</div>
-
-<h2>Express 4 → 5: what changed</h2>
-<table>
-  <tr><th>Topic</th><th>Express 4</th><th>Express 5</th></tr>
-  <tr><td>Async errors</td><td>Not caught. Wrap handlers.</td><td>Rejected promises go to <code>next(err)</code>.</td></tr>
-  <tr><td>Wildcard route</td><td><code>app.get('*')</code></td><td>Named: <code>app.get('/*splat')</code></td></tr>
-  <tr><td>Optional param</td><td><code>/:id?</code></td><td><code>/{:id}</code></td></tr>
-  <tr><td>Removed APIs</td><td><code>app.del</code>, <code>res.send(status)</code>, <code>req.param()</code></td><td>Use <code>app.delete</code>, <code>res.sendStatus</code>, <code>req.params</code></td></tr>
-  <tr><td><code>req.body</code></td><td><code>{}</code> by default</td><td><code>undefined</code> if no parser ran</td></tr>
-  <tr><td><code>req.query</code></td><td>You can assign to it</td><td>Read-only (a getter). Put changed values on another field.</td></tr>
-  <tr><td>Node.js version</td><td>Very old versions work</td><td>Node 18 or newer</td></tr>
-</table>
 
 <div class="callout senior"><b>Senior insight</b><p>Middleware order is a security property. Put body size limits and rate limiting <b>before</b> expensive work and before auth lookups. Put auth before the routes it protects. A route registered before <code>app.use(auth)</code> is public, even if you did not want it to be.</p></div>
 </div>
